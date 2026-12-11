@@ -7,7 +7,7 @@ const app = document.getElementById('app');
 const configured = /^https:\/\//.test(CFG.supabaseUrl || '') && CFG.supabaseKey && !/^__/.test(CFG.supabaseKey);
 const sb = configured ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 const APP_URL = location.origin + location.pathname;
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 
 /* ---------- small helpers ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -285,8 +285,8 @@ function authView(mode = 'in', msg = '') {
    Shown only to the account whose email hashes to `for` (sha-256, so no address sits in the code),
    from today through `until` (Israel date). Add an entry per event; old ones can stay, they just stop showing. */
 const EVENTS = [
-  { title: 'ערב פיצה 🍕', sub: 'שישי 27.11 · אורחים ב־16:00 · לוח זמנים, פיצות ורטבים', url: 'https://claude.ai/artifact/KA7pukhraFSwjPKAuAT5sQ',
-    until: '2026-11-28', for: '3cf3ade97f520e0ab3e6e574b341c01e49e124be963d3fcc4716c734ff51e64a' },
+  { title: 'ערב פיצה לקולגות 🍕', sub: 'ראשון 13.12 · אורחים בערך ב־17:30 · לוח זמנים, תפריט ומתכונים', url: 'https://claude.ai/artifact/2DiEB3RfrWZHcoZbTBip61',
+    until: '2026-12-13', for: '3cf3ade97f520e0ab3e6e574b341c01e49e124be963d3fcc4716c734ff51e64a' },
 ];
 const sha256 = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 async function eventButtons() {
