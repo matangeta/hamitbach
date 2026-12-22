@@ -7,7 +7,7 @@ const app = document.getElementById('app');
 const configured = /^https:\/\//.test(CFG.supabaseUrl || '') && CFG.supabaseKey && !/^__/.test(CFG.supabaseKey);
 const sb = configured ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 const APP_URL = location.origin + location.pathname;
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.8.0';
 
 /* ---------- small helpers ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,10 +17,17 @@ const mdBlock = (md) => purify(window.marked.parse(md || ''));
 const mdInline = (md) => purify(window.marked.parseInline(md || ''));
 const $ = (sel, root = app) => root.querySelector(sel);
 const go = (h) => { if (location.hash === h) route(); else location.hash = h; };
-function toast(msg) {
+// a short message at the bottom, read out by screen readers; an optional action (e.g. undo) keeps it up longer
+function toast(msg, action) {
   let t = document.getElementById('toast-g');
-  if (!t) { t = document.createElement('div'); t.id = 'toast-g'; t.className = 'offline'; t.style.background = 'var(--basil)'; document.body.append(t); }
-  t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => { t.hidden = true; }, 2600);
+  if (!t) { t = document.createElement('div'); t.id = 'toast-g'; t.className = 'toast-g'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.append(t); }
+  t.textContent = msg;
+  if (action) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = action.label;
+    b.onclick = () => { t.hidden = true; action.run(); };
+    t.append(b);
+  }
+  t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => { t.hidden = true; }, action ? 6000 : 2600);
 }
 const fail = (e) => { console.error(e); toast(e && e.message && /network|fetch/i.test(e.message) ? 'אין חיבור לאינטרנט כרגע' : 'משהו השתבש. נסו שוב'); };
 const must = ({ data, error }) => { if (error) throw error; return data; };
@@ -223,9 +230,21 @@ function sheet(title, inner) {
   const bg = document.createElement('div'); bg.className = 'sheet-bg'; bg.dir = 'rtl'; bg.lang = 'he';
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <div class="row"><h2>${esc(title)}</h2><span class="spacer"></span><button type="button" class="btn" data-close>סגירה</button></div>${inner}</div>`;
+  const opener = document.activeElement;
   document.body.append(bg);
-  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.body.style.overflow = 'hidden';
+  // focus moves into the dialog, Tab stays inside it, and goes back to the button that opened it on close
+  const dlg = bg.querySelector('.sheet'); dlg.tabIndex = -1; dlg.focus({ preventScroll: true });
+  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); document.body.style.overflow = ''; if (opener && opener.isConnected && opener.focus) opener.focus({ preventScroll: true }); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+    if (e.key === 'Tab') {
+      const f = [...dlg.querySelectorAll('button, a[href], input, select, textarea, summary')].filter((x) => !x.disabled && x.offsetParent);
+      if (!f.length) return;
+      if (e.shiftKey && (document.activeElement === f[0] || document.activeElement === dlg)) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    }
+  };
   document.addEventListener('keydown', onKey);
   bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('[data-close]')) close(); });
   bg.close = close;
@@ -300,6 +319,12 @@ async function eventButtons() {
   } catch (e) { return ''; }
 }
 
+/* ---------- recently opened recipes (this device only) ---------- */
+const RECENT_KEY = () => 'recent-' + me();
+const recentRecipes = () => LS.get(RECENT_KEY(), []).slice(0, 4);
+function rememberRecipe(r) { LS.set(RECENT_KEY(), [{ id: r.id, title: r.title }, ...LS.get(RECENT_KEY(), []).filter((x) => x.id !== r.id)].slice(0, 8)); }
+function forgetRecipe(id) { LS.set(RECENT_KEY(), LS.get(RECENT_KEY(), []).filter((x) => x.id !== id)); }
+
 /* ---------- home ---------- */
 async function home() {
   document.title = 'המטבח';
@@ -314,15 +339,19 @@ async function home() {
       ['#/list/shopping', 'shopping', 'רשימת קניות', n('shopping') != null ? (n('shopping') ? `נשארו ${n('shopping')} לקנות` : 'הכול נקנה') : ''],
       ['#/list/wishlist', 'wishlist', 'דברים שאני רוצה לקנות', n('wishlist') != null ? (n('wishlist') ? `${n('wishlist')} פריטים` : 'ריקה כרגע') : ''],
       ['#/list/restaurants', 'restaurants', 'מסעדות', n('restaurants') != null ? (n('restaurants') ? `${n('restaurants')} מסעדות` : 'עוד אין מסעדות') : ''],
-      ['#/claude', 'claude', 'חיבור ל־Claude', 'לשמור מתכונים ולעדכן רשימות מתוך Claude', 'share'],
-      ['#/share', 'share', 'שיתוף', sharers.length ? `${sharers.map(nameOf).join(', ')} ${sharers.length === 1 ? 'משתף' : 'משתפים'} איתך` : 'לשתף מתכונים ורשימות עם אחרים', 'share'],
+      ['#/share', 'share', 'שיתוף', sharers.length ? `${sharers.map(nameOf).join(', ')} ${sharers.length === 1 ? 'משתף' : 'משתפים'} איתך` : 'עם בני הבית וחברים', 'share half'],
+      ['#/claude', 'claude', 'Claude', 'לשמור ולעדכן מתוך Claude', 'share half'],
     ];
+    const recent = recentRecipes();
     app.innerHTML = `<header class="home-head"><div class="home-top"><h1>${ICON_SVG} המטבח${name ? ' של ' + esc(name) : ''}</h1><span class="spacer"></span>
       <a class="icon-btn" href="#/settings" aria-label="הגדרות">${ICONS.gear}</a></div>
       <p>מתכונים, קניות, משאלות ומסעדות. הכול במקום אחד.</p></header>
+      <form class="home-search" id="hs" role="search"><input type="search" name="q" placeholder="חיפוש מתכון או מצרך…" aria-label="חיפוש מתכון או מצרך" enterkeyhint="search" autocomplete="off"></form>
       <div id="banners"></div>
-      <nav class="tiles">${tiles.map(([h, k, t, sub, cls]) => `<a class="tile ${cls || ''}" href="${h}">${ICONS[k]}<span><b>${t}</b><small>${esc(sub) || '&nbsp;'}</small></span></a>`).join('')}</nav>
+      <nav class="tiles" aria-label="אזורים">${tiles.map(([h, k, t, sub, cls]) => `<a class="tile ${cls || ''}" href="${h}">${ICONS[k]}<span><b>${t}</b><small>${esc(sub) || '&nbsp;'}</small></span></a>`).join('')}</nav>
+      ${recent.length ? `<section class="recent"><h2>נפתחו לאחרונה</h2><nav class="list">${recent.map((r) => `<a href="#/r/${esc(r.id)}"><span>${esc(r.title)}</span><span class="go" aria-hidden="true">‹</span></a>`).join('')}</nav></section>` : ''}
       <div id="events"></div>`;
+    $('#hs').onsubmit = (e) => { e.preventDefault(); const q = e.target.q.value.trim(); LS.set('recipe-q', q); LS.set('recipe-filter', ''); LS.set('recipe-tag', ''); go('#/recipes'); };
     eventButtons().then((html) => { const box = $('#events'); if (box && html) { box.innerHTML = html; box.className = 'events'; } });
     installBanner($('#banners'));
     if (counts && counts.recipes === 0 && !LS.get('import-dismissed', false)) {
@@ -377,7 +406,7 @@ async function recipesView(guides = false) {
   app.innerHTML = backBar('#/', 'ראשי', editable ? `<a class="btn primary" href="#/new${guides ? '/guide' : ''}">+ ${guides ? 'מדריך חדש' : 'מתכון חדש'}</a>` : '') +
     `<h1 class="page-title">${guides ? 'מדריכים וטיפים' : 'מתכונים'}</h1><div id="owners"></div>
     <input type="search" class="search" id="q" placeholder="${guides ? 'חיפוש מדריך…' : 'חיפוש מתכון או מצרך…'}" value="${esc(LS.get(qKey, ''))}">
-    <div class="chips" role="group" aria-label="סינון לפי קטגוריה"></div><div id="secs"><p class="loading">טוען…</p></div>`;
+    <div class="chips scroll" role="group" aria-label="סינון לפי קטגוריה ותגית"></div><p class="count" id="count" aria-live="polite"></p><div id="secs"><p class="loading">טוען…</p></div>`;
   const oc = ownerChips('recipes', () => recipesView(guides)); if (oc) $('#owners').append(oc);
   if (owner !== me()) $('#owners').insertAdjacentHTML('beforeend', `<p class="ro-note">המתכונים של ${esc(nameOf(owner))}${editable ? '. יש לך הרשאת עריכה.' : '. אפשר לצפות ולשמור עותק אצלך.'}</p>`);
   let filter = LS.get('recipe-filter', ''), tag = LS.get('recipe-tag', '');
@@ -390,10 +419,12 @@ async function recipesView(guides = false) {
     if (guides || !cats.includes(filter)) filter = '';
     const allTags = [...new Set(rows.flatMap((r) => r.tags || []))];
     if (!allTags.includes(tag)) tag = '';
+    const keepX = chips.scrollLeft;
     chips.innerHTML = '';
+    const nIn = (name) => name ? rows.filter((r) => (r.category || 'אחר') === name).length : rows.length;
     for (const name of guides ? [] : ['', ...cats]) {
       const c = document.createElement('button'); c.type = 'button'; c.className = 'chip';
-      c.textContent = name ? secLabel(name) : '📖 הכול'; c.setAttribute('aria-pressed', String(name === filter));
+      c.innerHTML = `${esc(name ? secLabel(name) : '📖 הכול')}<span class="n">${nIn(name)}</span>`; c.setAttribute('aria-pressed', String(name === filter));
       c.onclick = () => { filter = name; LS.set('recipe-filter', filter); draw(); };
       chips.append(c);
     }
@@ -403,6 +434,10 @@ async function recipesView(guides = false) {
       c.onclick = () => { tag = tag === t ? '' : t; LS.set('recipe-tag', tag); draw(); };
       chips.append(c);
     }
+    chips.hidden = !chips.children.length;
+    chips.scrollLeft = keepX;
+    // first paint: bring the chosen filter into view without moving the page
+    if (!draw.done) { draw.done = true; const on = chips.querySelector('[aria-pressed="true"]:not(:first-child)'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' }); }
     const q = qi.value.trim().toLowerCase();
     secs.innerHTML = '';
     let shown = 0;
@@ -413,9 +448,10 @@ async function recipesView(guides = false) {
       if (!list.length) continue;
       shown += list.length;
       const sec = document.createElement('section'); sec.className = 'sec';
-      sec.innerHTML = `<h2>${esc(secLabel(cat))}</h2><nav class="list">${list.map((r) => `<a href="#/r/${r.id}"><span>${esc(r.title)}${(r.tags || []).map((t) => ` <span class="badge">${esc(tagLabel(t))}</span>`).join('')}</span><span class="go" aria-hidden="true">‹</span></a>`).join('')}</nav>`;
+      sec.innerHTML = `${guides ? '' : `<h2>${esc(secLabel(cat))}</h2>`}<nav class="list" aria-label="${esc(cat)}">${list.map((r) => `<a href="#/r/${r.id}"><span>${esc(r.title)}${(r.tags || []).map((t) => ` <span class="badge">${esc(tagLabel(t))}</span>`).join('')}</span><span class="go" aria-hidden="true">‹</span></a>`).join('')}</nav>`;
       secs.append(sec);
     }
+    $('#count').textContent = shown && (q || filter || tag) ? `${shown} ${guides ? 'מדריכים' : 'מתכונים'}` : '';
     if (!shown) secs.innerHTML = `<p class="empty">${rows.length ? (guides ? 'לא מצאתי מדריך מתאים.' : 'לא מצאתי מתכון מתאים.') : guides ? 'עוד אין כאן מדריכים.' : editable ? 'עוד אין כאן מתכונים. אפשר להוסיף מתכון חדש, או לייבא קובץ מההגדרות.' : 'עוד אין כאן מתכונים.'}</p>`;
   };
   qi.oninput = () => { LS.set(qKey, qi.value); draw(); };
@@ -437,13 +473,14 @@ function renderRecipeBody(r, opts) {
     <div class="bar">
       ${opts.back || ''}
       <span class="spacer"></span>
-      <span class="scale" id="scale-box"><button type="button" id="minus" aria-label="פחות">−</button><output id="factor" dir="ltr" aria-live="polite">×1</output><button type="button" id="plus" aria-label="יותר">+</button></span>
-      ${opts.actions || ''}
+      <span class="scale" id="scale-box" role="group" aria-label="הגדלה והקטנה של המתכון"><button type="button" id="minus" aria-label="פחות">−</button><output id="factor" dir="ltr" aria-live="polite">×1</output><button type="button" id="plus" aria-label="יותר">+</button></span>
+      ${opts.barEnd || ''}
     </div>
     ${opts.note || ''}
     <h1 class="r-title">${esc(r.title)}</h1>
     ${(r.tags || []).length ? `<p style="margin:0 0 6px">${r.tags.map((t) => `<span class="badge">${esc(tagLabel(t))}</span>`).join(' ')}</p>` : ''}
-    <p class="hint" id="hint">לחצו על כמות כדי לשנות אותה, וכל שאר הכמויות יתעדכנו בהתאם. <button type="button" class="reset" id="reset" hidden>חזרה לכמות המקורית</button></p>
+    <div class="row r-actions">${opts.actions || ''}<button type="button" class="btn" id="awake" aria-pressed="false" hidden>מסך דולק</button></div>
+    <p class="hint" id="hint">לחצו על כמות כדי לשנות אותה, וכל שאר הכמויות יתעדכנו. לחיצה על מצרך או שלב מסמנת אותו. <button type="button" class="reset" id="reset" hidden>חזרה לכמות המקורית</button><button type="button" class="reset" id="unticks" hidden>ניקוי הסימונים</button></p>
     <article class="content">${mdBlock(stripTagLines(r.body, r.tags))}</article>
     ${opts.foot || ''}`;
   const content = $('.content');
@@ -452,7 +489,36 @@ function renderRecipeBody(r, opts) {
   // links to other recipe files that were not resolved on import
   content.querySelectorAll('a[href$=".md"]').forEach((a) => a.removeAttribute('href'));
   const qs = [...content.querySelectorAll('.q')];
-  if (!qs.length) { $('#scale-box').hidden = true; $('#hint').hidden = true; }
+  if (!qs.length) { $('#scale-box').hidden = true; }
+  // cooking: tick off ingredients and steps (kept on this device for 12 hours)
+  const lis = [...content.querySelectorAll('.ingr li, .content > ol > li')].filter((li) => !li.querySelector('ul, ol'));
+  lis.forEach((li) => { li.tabIndex = 0; li.setAttribute('role', 'checkbox'); });
+  const allTicks = LS.get('recipe-ticks', {});
+  const saved = allTicks[key] && Date.now() - allTicks[key].t < 12 * 3600e3 ? allTicks[key].i : [];
+  const paintTicks = () => {
+    lis.forEach((li, i) => { const on = saved.includes(i); li.classList.toggle('ticked', on); li.setAttribute('aria-checked', String(on)); });
+    $('#unticks').hidden = !saved.length;
+    const all = LS.get('recipe-ticks', {}); if (saved.length) all[key] = { t: Date.now(), i: saved }; else delete all[key]; LS.set('recipe-ticks', all);
+  };
+  const toggleTick = (li) => { const i = lis.indexOf(li); if (i < 0) return; const at = saved.indexOf(i); if (at >= 0) saved.splice(at, 1); else saved.push(i); paintTicks(); };
+  content.addEventListener('click', (e) => { if (e.target.closest('.q, .q-edit, a')) return; const li = e.target.closest('li'); if (li && lis.includes(li)) toggleTick(li); });
+  content.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && e.target.matches('li[role=checkbox]')) { e.preventDefault(); toggleTick(e.target); } });
+  $('#unticks').onclick = () => { saved.length = 0; paintTicks(); };
+  paintTicks();
+  // keep the screen on while cooking
+  const aw = $('#awake');
+  if ('wakeLock' in navigator) {
+    aw.hidden = false;
+    let lock = null, want = false;
+    const grab = async () => { try { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } catch (e) { want = false; aw.setAttribute('aria-pressed', 'false'); } };
+    const onVis = () => { if (want && document.visibilityState === 'visible' && !lock && aw.isConnected) grab(); };
+    aw.onclick = async () => {
+      want = !want; aw.setAttribute('aria-pressed', String(want));
+      if (want) { await grab(); if (lock) toast('המסך יישאר דולק בזמן המתכון'); } else if (lock) lock.release();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('hashchange', () => { want = false; if (lock) lock.release(); document.removeEventListener('visibilitychange', onVis); }, { once: true });
+  }
   const apply = () => {
     const f = factors[key] || 1;
     for (const q of qs) q.textContent = f === 1 ? q.dataset.raw : fmt(q.dataset.base * f, !!q.dataset.metric);
@@ -479,21 +545,55 @@ function renderRecipeBody(r, opts) {
 }
 async function recipeView(id) {
   app.innerHTML = '<p class="loading">טוען…</p>';
-  let r;
-  try { r = await findRecipe(id); } catch (e) { fail(e); }
-  if (!r) { app.innerHTML = backBar('#/recipes', 'מתכונים') + '<p class="empty">המתכון לא נמצא, או שכבר אין לך גישה אליו.</p>'; return; }
+  let r, err = null;
+  try { r = await findRecipe(id); } catch (e) { err = e; fail(e); }
+  if (!r) { if (!err) forgetRecipe(id); app.innerHTML = backBar('#/recipes', 'מתכונים') + '<p class="empty">המתכון לא נמצא, או שכבר אין לך גישה אליו.</p>'; return; }
   document.title = r.title;
   const mine = r.owner_id === me(), editable = canEdit(r.owner_id, 'recipes');
   const view = renderRecipeBody(r, {
     key: r.id,
     back: isGuide(r) ? '<a class="btn" href="#/guides">→ מדריכים</a>' : '<a class="btn" href="#/recipes">→ מתכונים</a>',
-    actions: `${editable ? `<a class="btn" href="#/r/${r.id}/edit">עריכה</a>` : ''}<button type="button" class="btn" id="pdf">PDF</button><button type="button" class="btn primary" id="share">שיתוף</button>`,
+    barEnd: '<button type="button" class="btn primary" id="share">שיתוף</button>',
+    actions: `<button type="button" class="btn" id="to-shop">לרשימת הקניות</button><button type="button" class="btn" id="pdf">PDF</button>${editable ? `<a class="btn" href="#/r/${r.id}/edit">עריכה</a>` : ''}`,
     note: mine ? '' : `<p class="ro-note" style="margin-top:10px">מתכון של ${esc(nameOf(r.owner_id))}. <button type="button" class="reset" id="copy-mine">שמירת עותק במתכונים שלי</button></p>`,
   });
   const cm = $('#copy-mine'); if (cm) cm.onclick = () => saveCopy(r);
   $('#share').onclick = () => shareRecipe(r, view);
   $('#pdf').onclick = () => pdfRecipe(r, view);
+  $('#to-shop').onclick = () => ingredientsToShopping(r, view);
+  if (!$('.ingr')) $('#to-shop').hidden = true;
+  rememberRecipe(r);
   current.refresh = null;
+}
+/* ingredients -> my shopping list: pick the lines (with the quantities shown now); lines already on the list start unticked */
+async function ingredientsToShopping(r, view) {
+  const lines = [...view.content.querySelectorAll('.ingr li')].filter((li) => !li.querySelector('ul, ol'))
+    .map((li) => li.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!lines.length) return toast('לא מצאתי רשימת מצרכים במתכון הזה');
+  const bg = sheet('מצרכים לרשימת הקניות', `<p>בחרו מה צריך לקנות. הכמויות הן כפי שמוצגות עכשיו${view.factor() !== 1 ? ` (${fmtFactor(view.factor())})` : ''}.</p>
+    <div class="row"><button type="button" class="reset" id="ip-all">סימון הכול</button><button type="button" class="reset" id="ip-none">ניקוי</button></div>
+    <ul class="ing-pick" id="ip"></ul>
+    <div class="row"><button type="button" class="btn primary" id="ip-add" disabled>הוספה לרשימה</button><span class="spacer"></span><a class="btn" href="#/list/shopping" data-close>לרשימת הקניות</a></div>`);
+  const ul = bg.querySelector('#ip'), add = bg.querySelector('#ip-add');
+  let have = new Set();
+  try { have = new Set((await loadItems(me(), 'shopping')).filter((x) => !x.done && !isNote(x)).map((x) => nameKey(x.title))); } catch (e) {}
+  if (!bg.isConnected) return;
+  ul.innerHTML = lines.map((t, i) => { const on = have.has(nameKey(t)); return `<li><label><input type="checkbox" value="${i}" ${on ? '' : 'checked'}><span>${esc(t)}</span>${on ? '<span class="pill">כבר ברשימה</span>' : ''}</label></li>`; }).join('');
+  const boxes = () => [...ul.querySelectorAll('input')];
+  const sync = () => { const n = boxes().filter((c) => c.checked).length; add.disabled = !n; add.textContent = n ? `הוספת ${n} לרשימה` : 'הוספה לרשימה'; };
+  ul.onchange = sync; sync();
+  bg.querySelector('#ip-all').onclick = () => { boxes().forEach((c) => { c.checked = true; }); sync(); };
+  bg.querySelector('#ip-none').onclick = () => { boxes().forEach((c) => { c.checked = false; }); sync(); };
+  add.onclick = async () => {
+    const pick = boxes().filter((c) => c.checked).map((c) => lines[+c.value]);
+    add.disabled = true;
+    const now = Date.now() / 1000;
+    try {
+      must(await sb.from('items').insert(pick.map((t, j) => ({ owner_id: me(), list: 'shopping', title: t, note: 'ל' + r.title, section: '', position: now + j }))));
+      delete S.items[me() + '|shopping'];
+      bg.close(); toast(`נוספו ${pick.length} לרשימת הקניות`, { label: 'לרשימה', run: () => go('#/list/shopping') });
+    } catch (e) { add.disabled = false; fail(e); }
+  };
 }
 async function saveCopy(r) {
   try {
@@ -556,6 +656,7 @@ function buildPdfPage(r, content, f) {
   page.innerHTML = `<header class="pdf-head"><h1>${esc(r.title)}</h1>${tags || f !== 1 ? `<p class="pdf-meta">${tags}${f !== 1 ? `<span class="pdf-scaled">כמויות ${fmtFactor(f)} מהמתכון המקורי</span>` : ''}</p>` : ''}</header>`;
   const body = content.cloneNode(true);
   body.querySelectorAll('.q-edit').forEach((x) => x.remove());
+  body.querySelectorAll('.ticked').forEach((x) => x.classList.remove('ticked'));
   body.querySelectorAll('a').forEach((a) => a.removeAttribute('target'));
   body.querySelectorAll('ol[start]').forEach((ol) => { ol.style.counterReset = 'n ' + ((+ol.getAttribute('start') || 1) - 1); });
   page.append(body);
@@ -634,7 +735,8 @@ async function publicView(token) {
   const view = renderRecipeBody(r, {
     key: 'p-' + token,
     back: `<a class="btn" href="#/">${S.user ? '→ המטבח שלי' : 'המטבח'}</a>`,
-    actions: '<button type="button" class="btn" id="pdf">PDF</button>' + (S.user ? '<button type="button" class="btn primary" id="save">שמירה אצלי</button>' : ''),
+    barEnd: S.user ? '<button type="button" class="btn primary" id="save">שמירה אצלי</button>' : '',
+    actions: '<button type="button" class="btn" id="pdf">PDF</button>',
     note: r.owner_name ? `<p class="muted" style="margin:10px 0 0">מתכון ש${esc(r.owner_name)} שיתף/ה איתך</p>` : '',
     foot: S.user ? '' : '<div class="banner" style="margin-top:28px"><span>רוצים מקום אחד משלכם למתכונים, רשימת קניות ומסעדות?</span><span class="spacer"></span><a class="btn primary" href="#/">הרשמה בחינם</a></div>',
   });
@@ -679,7 +781,7 @@ async function editView(id, guide = false) {
   const del = $('#del');
   if (del) { let armed = false; del.onclick = async () => {
     if (!armed) { armed = true; del.textContent = 'ללחוץ שוב כדי למחוק'; setTimeout(() => { armed = false; del.textContent = 'מחיקת המתכון'; }, 3000); return; }
-    try { must(await sb.from('recipes').delete().eq('id', id)); delete S.recipes[r.owner_id]; toast('נמחק'); go(isGuide(r) ? '#/guides' : '#/recipes'); } catch (x) { fail(x); }
+    try { must(await sb.from('recipes').delete().eq('id', id)); delete S.recipes[r.owner_id]; forgetRecipe(id); toast('נמחק'); go(isGuide(r) ? '#/guides' : '#/recipes'); } catch (x) { fail(x); }
   }; }
   current.refresh = null;
 }
@@ -971,7 +1073,13 @@ function itemSheet(ctx, it, preset = {}) {
     try { await saveItem(ctx, it && it.id, row); bg.close(); } catch (x2) { fail(x2); }
   };
   const del = bg.querySelector('#del');
-  if (del) del.onclick = async () => { try { must(await sb.from('items').delete().eq('id', it.id)); bg.close(); await ctx.reload(); } catch (e) { fail(e); } };
+  if (del) del.onclick = async () => {
+    try {
+      must(await sb.from('items').delete().eq('id', it.id)); bg.close(); await ctx.reload();
+      const back = { id: it.id, owner_id: it.owner_id, list: it.list, section: it.section || '', title: it.title, note: it.note || '', link: it.link || '', extra: it.extra || {}, done: !!it.done, position: it.position };
+      toast('נמחק', { label: 'ביטול', run: async () => { try { must(await sb.from('items').insert(back)); await ctx.reload(); toast('הוחזר'); } catch (e) { fail(e); } } });
+    } catch (e) { fail(e); }
+  };
 }
 
 /* ---------- sharing ---------- */

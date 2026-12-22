@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>המטבח</title>
-<meta name="theme-color" content="#2f6b46">
+<meta name="theme-color" content="#2f6b46" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141915" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="המטבח">
@@ -274,14 +275,60 @@ input:focus, select:focus, textarea.inp:focus { outline: 2px solid var(--basil);
 .offline { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 6px); left: 50%; transform: translateX(-50%); z-index: 30; background: var(--paprika); color: #fff; border-radius: 999px; padding: 3px 14px; font-size: .85rem; font-weight: 600; }
 .loading { color: var(--muted); padding: 30px 0; text-align: center; }
 .danger { color: var(--paprika) !important; border-color: var(--paprika) !important; }
+
+/* ---------- v1.8: UX level-up ---------- */
+/* touch targets: 44px for every button, 40px for filter chips */
+.btn { min-height: 44px; box-sizing: border-box; }
+.chip { min-height: 40px; box-sizing: border-box; display: inline-flex; align-items: center; white-space: nowrap; }
+.icon-btn { width: 44px; height: 44px; }
+.scale button { width: 44px; height: 42px; }
+.reset { min-height: 36px; }
+/* filters: one row that scrolls sideways instead of a wall of chips */
+.chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+  margin-inline: -16px; padding-inline: 16px; padding-block: 2px 4px; scroll-padding-inline: 16px;
+  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.chips.scroll::-webkit-scrollbar { display: none; }
+.chips.scroll .chip.tag { margin-inline-start: 0; }
+.chip .n { color: var(--muted); font-weight: 400; font-size: .85em; margin-inline-start: 4px; font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"] .n { color: inherit; opacity: .8; }
+.count { color: var(--muted); font-size: .9rem; margin: 6px 0 0; }
+/* home: search + recently opened */
+.home-search { display: flex; gap: 8px; margin: 0 0 10px; }
+.home-search input { flex: 1; }
+.recent { margin-top: 14px; }
+.recent h2 { font-size: .95rem; color: var(--muted); margin: 0 0 6px; }
+.recent .list a { padding: 10px 14px; font-weight: 600; }
+.tiles .tile.half { grid-column: auto; grid-template-columns: auto 1fr; align-items: center; }
+/* recipe: actions under the title, cooking helpers */
+.r-actions { margin: 4px 0 10px; gap: 6px; }
+.r-actions .btn { padding-inline: 12px; font-size: .95rem; }
+.btn[aria-pressed="true"] { background: var(--basil-soft); border-color: var(--basil); color: var(--basil); }
+.content li.ticked, .content li.ticked .q { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--muted); }
+.content li.ticked .q { background: none; }
+.content .ingr li, .content ol > li { cursor: pointer; border-radius: 6px; }
+.content .ingr li:hover, .content ol > li:hover { background: var(--basil-soft); }
+.ing-pick { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 46vh; overflow-y: auto; }
+.ing-pick label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 4px; min-height: 44px; box-sizing: border-box; cursor: pointer; }
+.ing-pick input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--basil); flex: none; }
+.ing-pick .pill { margin-inline-start: auto; }
+/* shopping add row: the add button sits next to the field */
+.addrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.addrow select { grid-column: 1 / -1; width: 100%; order: 1; }
+@media (min-width: 560px) { .addrow { grid-template-columns: 1fr 180px auto; } .addrow select { grid-column: auto; order: 0; } .addrow .btn { order: 1; } }
+/* toast: bottom, announced, can carry an undo */
+.toast-g { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); z-index: 40;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); box-sizing: border-box;
+  background: var(--ink); color: var(--bg); border-radius: 14px; padding: 10px 16px; font-weight: 600; box-shadow: 0 6px 18px rgb(0 0 0 / .2); }
+.toast-g button { border: 0; background: none; color: inherit; text-decoration: underline; font-weight: 700; min-height: 36px; padding: 0 4px; }
+@media (prefers-reduced-motion: no-preference) { .toast-g:not([hidden]) { animation: up .18s ease-out; } }
 </style>
 </head>
 <body>
 <div id="app" dir="rtl" lang="he"><p class="loading">טוען…</p></div>
-<script src="config.js?v=1.7.1"></script>
-<script src="vendor/supabase.js?v=1.7.1"></script>
-<script src="vendor/marked.js?v=1.7.1"></script>
-<script src="vendor/purify.js?v=1.7.1"></script>
-<script src="app.js?v=1.7.1"></script>
+<script src="config.js?v=1.8.0"></script>
+<script src="vendor/supabase.js?v=1.8.0"></script>
+<script src="vendor/marked.js?v=1.8.0"></script>
+<script src="vendor/purify.js?v=1.8.0"></script>
+<script src="app.js?v=1.8.0"></script>
 </body>
 </html>
