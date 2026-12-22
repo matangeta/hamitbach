@@ -514,7 +514,7 @@ function searchRecipes(rows, query) {
           const lv = looseText(v);
           if (atWordStart(txt, v, stem)) s = w * (any ? 1 : 0.9);
           else if (any && txt.includes(v)) s = w * 0.5; // inside a word (סביצ׳ה for ביצה) counts less
-          else if (lv.length > 2 && atWordStart(lt, lv, stem)) s = w * 0.8; // spelled with or without ו/י/א
+          else if (any && lv.length > 2 && atWordStart(lt, lv)) s = w * 0.8; // spelled with or without ו/י/א
           if (s && k === 'title' && atWordStart(txt, v)) s += 4; // the start of a word in the title
           if (s > best) { best = s; where = k; }
         }
