@@ -443,12 +443,14 @@ function variants(tok) {
   for (let i = 0; i < 2 && tok.length - i > 3 && PREFIX.includes(tok[i]); i++) bases.push(tok.slice(i + 1));
   for (const b of bases) {
     if (b !== tok) out.push({ v: b });
-    const stem = b.length > 4 && /(ים|ות)$/.test(b) ? b.slice(0, -2) : b.length > 3 && /[הת]$/.test(b) ? b.slice(0, -1) : '';
-    if (stem.length > 2) out.push({ v: stem });
+    const stem = b.length > 4 && /(ימ|ות)$/.test(b) ? b.slice(0, -2) : b.length > 3 && /[הת]$/.test(b) ? b.slice(0, -1) : '';
+    if (stem.length > 2) out.push({ v: stem, stem: true });
   }
   return out;
 }
-const atWordStart = (txt, v) => new RegExp('(^| )[' + PREFIX + ']{0,2}' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(txt);
+const reEsc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// a stem must end the word, maybe with a plural or feminine ending (ביצ: ביצה, ביצים; not פסט: פסטרמה). Text is normalized, so ים is ימ
+const atWordStart = (txt, v, stem) => new RegExp('(^| )[' + PREFIX + ']{0,2}' + reEsc(v) + (stem ? '(?:ימ|ות|יות|יה|ייה|ה|ת|י|ית)?(?: |$)' : '')).test(txt);
 function near(a, b) { // edit distance <= 1
   if (Math.abs(a.length - b.length) > 1) return false;
   let i = 0, j = 0, edits = 0;
@@ -493,7 +495,7 @@ function parseQuery(query) {
   }
   return { want, not };
 }
-const hasWord = (txt, tok) => variants(tok).some(({ v, any }) => (any ? txt.includes(v) : atWordStart(txt, v)));
+const hasWord = (txt, tok) => variants(tok).some(({ v, any, stem }) => (any ? txt.includes(v) : atWordStart(txt, v, stem)));
 function searchRecipes(rows, query) {
   const { want: toks, not } = parseQuery(query);
   if (!toks.length && !not.length) return rows.map((r) => ({ r, score: 0 }));
@@ -507,12 +509,12 @@ function searchRecipes(rows, query) {
       let best = 0, where = '';
       for (const [k, w] of Object.entries(W)) {
         const txt = x.f[k], lt = x.l[k];
-        for (const { v, any } of vs) {
+        for (const { v, any, stem } of vs) {
           let s = 0;
           const lv = looseText(v);
-          if (atWordStart(txt, v)) s = w * (any ? 1 : 0.9);
+          if (atWordStart(txt, v, stem)) s = w * (any ? 1 : 0.9);
           else if (any && txt.includes(v)) s = w * 0.5; // inside a word (סביצ׳ה for ביצה) counts less
-          else if (lv.length > 2 && (any ? lt.includes(lv) : atWordStart(lt, lv))) s = w * 0.8;
+          else if (lv.length > 2 && atWordStart(lt, lv, stem)) s = w * 0.8; // spelled with or without ו/י/א
           if (s && k === 'title' && atWordStart(txt, v)) s += 4; // the start of a word in the title
           if (s > best) { best = s; where = k; }
         }
