@@ -279,6 +279,7 @@ input:focus, select:focus, textarea.inp:focus { outline: 2px solid var(--basil);
 .danger { color: var(--paprika) !important; border-color: var(--paprika) !important; }
 
 /* ---------- v1.8: UX level-up ---------- */
+[hidden] { display: none !important; } /* .field and .row set display, which used to beat the hidden attribute */
 /* touch targets: 44px for every button, 40px for filter chips */
 .btn { min-height: 44px; box-sizing: border-box; }
 .chip { min-height: 40px; box-sizing: border-box; display: inline-flex; align-items: center; white-space: nowrap; }
@@ -293,6 +294,7 @@ input:focus, select:focus, textarea.inp:focus { outline: 2px solid var(--basil);
   mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
 .chips.scroll::-webkit-scrollbar { display: none; }
 .chips.scroll .chip.tag { margin-inline-start: 0; }
+@media (min-width: 760px) { .chips.scroll { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding-inline: 0; mask-image: none; } }
 .chip .n { color: var(--muted); font-weight: 400; font-size: .85em; margin-inline-start: 4px; font-variant-numeric: tabular-nums; }
 .chip[aria-pressed="true"] .n { color: inherit; }
 .count { color: var(--muted); font-size: .9rem; margin: 6px 0 0; }
