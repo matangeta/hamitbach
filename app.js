@@ -480,14 +480,28 @@ function indexOf(r) {
 }
 const W = { title: 10, meta: 6, ing: 4, body: 1 };
 // returns rows with .score and .why (the ingredient line that matched, when the match is only there), best first
+const STOP = new Set(['עם', 'של', 'את', 'על', 'או', 'גם', 'רק', 'ו', 'מתכון', 'מתכונים'].map(norm));
+const WITHOUT = new Set(['בלי', 'ללא', 'בלא', 'לא'].map(norm));
+// "בלי ביצים" / "ללא גלוטן": every word after it is left out (it must not be in the title or the ingredients)
+function parseQuery(query) {
+  const want = [], not = [];
+  let neg = false;
+  for (const t of norm(query).split(' ').filter(Boolean)) {
+    if (WITHOUT.has(t)) { neg = true; continue; }
+    if (STOP.has(t)) continue;
+    (neg ? not : want).push(t);
+  }
+  return { want, not };
+}
+const hasWord = (txt, tok) => variants(tok).some(({ v, any }) => (any ? txt.includes(v) : atWordStart(txt, v)));
 function searchRecipes(rows, query) {
-  const toks = norm(query).split(' ').filter(Boolean);
-  if (!toks.length) return rows.map((r) => ({ r, score: 0 }));
-  const qn = norm(query);
+  const { want: toks, not } = parseQuery(query);
+  if (!toks.length && !not.length) return rows.map((r) => ({ r, score: 0 }));
+  const qn = toks.join(' ');
   const out = [];
   for (const r of rows) {
     const x = indexOf(r);
-    let score = 0, whyField = '', ok = true, firstTok = '', fuzzy = false;
+    let score = 0, whyField = '', ok = true, firstTok = '', fuzzy = false; const ingToks = [], fields = [];
     for (const tok of toks) {
       const vs = variants(tok);
       let best = 0, where = '';
@@ -496,7 +510,8 @@ function searchRecipes(rows, query) {
         for (const { v, any } of vs) {
           let s = 0;
           const lv = looseText(v);
-          if (any ? txt.includes(v) : atWordStart(txt, v)) s = w * (any ? 1 : 0.9);
+          if (atWordStart(txt, v)) s = w * (any ? 1 : 0.9);
+          else if (any && txt.includes(v)) s = w * 0.5; // inside a word (סביצ׳ה for ביצה) counts less
           else if (lv.length > 2 && (any ? lt.includes(lv) : atWordStart(lt, lv))) s = w * 0.8;
           if (s && k === 'title' && atWordStart(txt, v)) s += 4; // the start of a word in the title
           if (s > best) { best = s; where = k; }
@@ -506,15 +521,20 @@ function searchRecipes(rows, query) {
         for (const w of x.words) if (w.length > 3 && (near(tok, w) || (looseText(tok).length > 3 && near(looseText(tok), looseText(w))))) { best = 2.5; where = 'fuzzy'; fuzzy = true; firstTok = firstTok || w; break; }
       }
       if (!best) { ok = false; break; }
-      score += best; if (!whyField) { whyField = where; firstTok = firstTok || vs[vs.length - 1].v; }
+      // the whole word as typed (שום, not שומן) ranks above a longer word that starts the same
+      if (new RegExp('(^| )[' + PREFIX + ']{0,2}' + tok + '( |$)').test(x.f[where === 'fuzzy' ? 'title' : where] || '')) best += 3;
+      score += best; fields.push(where); if (where === 'ing') ingToks.push(tok); if (!whyField) { whyField = where; firstTok = firstTok || vs[vs.length - 1].v; }
     }
     if (!ok) continue;
+    if (not.some((t) => hasWord(x.f.title, t) || hasWord(x.f.ing, t))) continue;
     if (x.f.title.startsWith(qn)) score += 8; else if (x.f.title.includes(qn)) score += 4;
     let why = '';
-    if (whyField === 'ing' || (whyField === 'fuzzy' && !x.f.title.includes(firstTok))) {
-      const line = x.ing.find((l) => { const n = norm(l); return toks.some((t) => variants(t).some(({ v, any }) => (any ? n.includes(v) : atWordStart(n, v)))) || n.includes(firstTok); });
+    // show why it came up when it is not plain from the title: the ingredient line, or "in the text"
+    if (ingToks.length || (whyField === 'fuzzy' && !x.f.title.includes(firstTok))) {
+      const look = ingToks.length ? ingToks : toks;
+      const line = x.ing.find((l) => { const n = norm(l); return look.some((t) => hasWord(n, t)) || (!ingToks.length && n.includes(firstTok)); });
       if (line) why = line;
-    } else if (whyField === 'body') why = 'נמצא בטקסט המתכון';
+    } else if (fields.includes('body')) why = 'נמצא בטקסט המתכון';
     out.push({ r, score, why, fuzzy });
   }
   // typo matches only when nothing matched as typed (ביצה should not bring פיצה)
@@ -550,8 +570,10 @@ function searchBox({ id, label, value = '', onInput, onEnter }) {
   let t = 0;
   const paintRecent = () => {
     const list = recentQueries();
-    rec.hidden = !!inp.value || !list.length || document.activeElement !== inp && !wrap.contains(document.activeElement);
+    rec.hidden = !!inp.value || document.activeElement !== inp && !wrap.contains(document.activeElement);
     if (rec.hidden) return;
+    const tip = '<span class="muted">אפשר לחפש מצרך, תגית או כמה מילים יחד, וגם "בלי ביצים".</span>';
+    if (!list.length) { rec.innerHTML = tip; return; }
     rec.innerHTML = `<span class="muted">חיפושים אחרונים</span>${list.map((q) => `<button type="button" class="chip sm" data-q="${esc(q)}">${esc(q)}</button>`).join('')}<button type="button" class="reset" data-clear-recent>ניקוי</button>`;
   };
   const changed = (now) => { clr.hidden = !inp.value; paintRecent(); clearTimeout(t); if (now) onInput(inp.value); else t = setTimeout(() => onInput(inp.value), 120); };
@@ -644,7 +666,7 @@ async function recipesView(guides = false) {
         secs.append(sec);
       }
     }
-    $('#count').textContent = shown && (q || filter || tag) ? (q ? `${shown} תוצאות, הכי מתאימות קודם` : `${shown} ${guides ? 'מדריכים' : 'מתכונים'}`) : '';
+    $('#count').textContent = shown && (q || filter || tag) ? (q ? (shown === 1 ? 'תוצאה אחת' : `${shown} תוצאות, הכי מתאימות קודם`) : `${shown} ${guides ? 'מדריכים' : 'מתכונים'}`) : '';
     if (!shown && !secs.innerHTML) secs.innerHTML = `<p class="empty">${rows.length ? (q ? `לא מצאתי "${esc(q)}". אפשר לנסות מילה אחרת, או מצרך אחד בלבד.` : guides ? 'לא מצאתי מדריך מתאים.' : 'לא מצאתי מתכון מתאים.') : guides ? 'עוד אין כאן מדריכים.' : editable ? 'עוד אין כאן מתכונים. אפשר להוסיף מתכון חדש, או לייבא קובץ מההגדרות.' : 'עוד אין כאן מתכונים.'}</p>`;
   };
   draw();
