@@ -545,7 +545,7 @@ function searchRecipes(rows, query) {
 }
 // highlight the query words inside a title (simple, exact-letters only)
 function markTitle(title, query) {
-  const toks = norm(query).split(' ').filter((t) => t.length > 1).flatMap((t) => variants(t).map((x) => x.v)).sort((a, b) => b.length - a.length);
+  const toks = parseQuery(query).want.filter((t) => t.length > 1).flatMap((t) => variants(t).filter((x) => !x.stem).map((x) => x.v)).sort((a, b) => b.length - a.length);
   let html = esc(title);
   if (!toks.length) return html;
   const map = [...title].map((c) => norm(c) || ' ');
