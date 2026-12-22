@@ -299,8 +299,6 @@ input:focus, select:focus, textarea.inp:focus { outline: 2px solid var(--basil);
 .chip[aria-pressed="true"] .n { color: inherit; }
 .count { color: var(--muted); font-size: .9rem; margin: 6px 0 0; }
 /* home: search + recently opened */
-.home-search { display: flex; gap: 8px; margin: 0 0 10px; }
-.home-search input { flex: 1; }
 .recent { margin-top: 14px; }
 .recent h2 { font-size: .95rem; color: var(--muted); margin: 0 0 6px; }
 .recent .list a { padding: 10px 14px; font-weight: 600; }
@@ -319,6 +317,23 @@ input:focus, select:focus, textarea.inp:focus { outline: 2px solid var(--basil);
 .ing-pick .pill { margin-inline-start: auto; }
 .tick { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; }
 .tick:focus-visible { position: static; width: auto; height: auto; clip: auto; overflow: visible; margin-inline-end: 6px; border: 1px solid var(--basil); border-radius: 6px; background: var(--card); padding: 0 6px; }
+/* smart search */
+.searchbox { margin: 4px 0 6px; }
+.sb-field { position: relative; }
+.sb-field > svg { position: absolute; inset-inline-start: 12px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; stroke: var(--muted); fill: none; stroke-width: 1.8; stroke-linecap: round; pointer-events: none; }
+.sb-field input[type=search] { padding-inline: 40px 46px; min-height: 46px; }
+.sb-field input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.sb-clear { position: absolute; inset-inline-end: 1px; top: 1px; bottom: 1px; width: 44px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; border-radius: 10px; }
+.sb-clear svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
+.sb-clear:hover { color: var(--ink); }
+.sb-recent { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; font-size: .9rem; }
+.chip.sm { min-height: 36px; padding: 2px 12px; font-size: .92rem; }
+.results a { align-items: flex-start; }
+.results .why { display: block; color: var(--muted); font-weight: 400; font-size: .88rem; margin-top: 2px; }
+mark { background: var(--paprika-soft); color: inherit; border-radius: 3px; padding: 0 1px; }
+.home-search { margin: 0 0 4px; }
+#hs-res { margin: 0 0 10px; }
+#hs-res .reset { margin-top: 4px; }
 /* shopping add row: the add button sits next to the field */
 .addrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .addrow select { grid-column: 1 / -1; width: 100%; order: 1; }
