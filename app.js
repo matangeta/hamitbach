@@ -618,7 +618,7 @@ async function recipesView(guides = false) {
       c.onclick = () => { tag = tag === t ? '' : t; LS.set('recipe-tag', tag); draw(); };
       chips.append(c);
     }
-    chips.hidden = !chips.children.length;
+    chips.hidden = !chips.children.length || !!qi.value.trim();
     chips.scrollLeft = keepX;
     // first paint: bring the chosen filter into view without moving the page
     if (!draw.done) { draw.done = true; const on = chips.querySelector('[aria-pressed="true"]:not(:first-child)'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' }); }
@@ -628,16 +628,10 @@ async function recipesView(guides = false) {
     let shown = 0;
     if (q) {
       // searching: one list, best match first; guides show up too when searching recipes
-      const pool = guides ? rows : allRows;
-      const hits = searchRecipes(pool, q);
-      const mine = hits.filter((h) => inScope(h.r));
-      shown = mine.length;
-      if (mine.length) secs.innerHTML = `<nav class="list results" aria-label="תוצאות חיפוש">${mine.slice(0, 80).map((h) => resultLink(h, q)).join('')}</nav>`;
-      const outside = hits.length - mine.length;
-      if (outside && (filter || tag)) {
-        secs.insertAdjacentHTML('beforeend', `<p class="hint">ועוד ${outside} תוצאות מחוץ לסינון. <button type="button" class="reset" id="unfilter">להציג הכול</button></p>`);
-        $('#unfilter').onclick = () => { filter = ''; tag = ''; LS.set('recipe-filter', ''); LS.set('recipe-tag', ''); draw(); };
-      }
+      // a search looks everywhere: the category and tag filters step aside while there is a query (tags can be typed)
+      const hits = searchRecipes(guides ? rows : allRows, q);
+      shown = hits.length;
+      if (hits.length) secs.innerHTML = `<nav class="list results" aria-label="תוצאות חיפוש">${hits.slice(0, 80).map((h) => resultLink(h, q)).join('')}</nav>`;
       secs.querySelectorAll('[data-hit]').forEach((a) => a.addEventListener('click', () => rememberQuery(q)));
     } else {
       for (const cat of cats) {
