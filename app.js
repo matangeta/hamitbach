@@ -7,7 +7,7 @@ const app = document.getElementById('app');
 const configured = /^https:\/\//.test(CFG.supabaseUrl || '') && CFG.supabaseKey && !/^__/.test(CFG.supabaseKey);
 const sb = configured ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 const APP_URL = location.origin + location.pathname;
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 
 /* ---------- small helpers ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -88,18 +88,75 @@ async function loadShares() {
   const profs = must(await sb.from('profiles').select('id,email,name').in('id', ids));
   S.people = Object.fromEntries(profs.map((p) => [p.id, p]));
   S.profile = S.people[me()] || { id: me(), email: S.user.email, name: '' };
-  LS.set('cache-shares', { shares: S.shares, people: S.people });
+  LS.set('cache-shares-' + me(), { shares: S.shares, people: S.people });
 }
 async function loadRecipes(owner) {
   const rows = must(await sb.from('recipes').select('id,owner_id,title,category,tags,body,public_token,updated_at').eq('owner_id', owner).order('title'));
   S.recipes[owner] = rows; LS.set('cache-r-' + owner, rows); return rows;
 }
 async function loadItems(owner, list) {
-  const rows = must(await sb.from('items').select('*').eq('owner_id', owner).eq('list', list).order('position').order('created_at'));
+  const rows = withOutbox(must(await sb.from('items').select('*').eq('owner_id', owner).eq('list', list).order('position').order('created_at')), owner, list);
   S.items[owner + '|' + list] = rows; LS.set('cache-i-' + owner + '|' + list, rows); return rows;
 }
+
+/* ---------- outbox: list changes made without a connection (the supermarket) wait on this device ----------
+   An op is {t:'ins', row} | {t:'upd', id, patch} | {t:'del', id}. New rows get their id here, so later ticks can refer to them.
+   Ops go out in order when the connection is back; until then the lists show them on top of what the server sent. */
+const OB_KEY = () => 'outbox-' + me();
+const outbox = () => LS.get(OB_KEY(), []);
+const isNetErr = (e) => !navigator.onLine || /failed to fetch|networkerror|load failed|network request failed|fetch/i.test(String((e && (e.message || e)) || ''));
+function queueOp(op) {
+  const q = outbox();
+  const same = op.t === 'upd' && q.find((o) => o.t === 'upd' && o.id === op.id);
+  const ins = op.t === 'upd' && q.find((o) => o.t === 'ins' && o.row.id === op.id);
+  if (ins) Object.assign(ins.row, op.patch);            // still unsent: just change the row that will be inserted
+  else if (same) Object.assign(same.patch, op.patch);
+  else if (op.t === 'del' && q.some((o) => o.t === 'ins' && o.row.id === op.id)) { LS.set(OB_KEY(), q.filter((o) => !((o.t === 'ins' && o.row.id === op.id) || (o.t === 'upd' && o.id === op.id)))); syncBadge(); return; }
+  else q.push(op);
+  LS.set(OB_KEY(), q); syncBadge();
+}
+async function runOp(op) {
+  if (op.t === 'ins') return must(await sb.from('items').upsert(op.row, { onConflict: 'id', ignoreDuplicates: true }));
+  if (op.t === 'upd') return must(await sb.from('items').update(op.patch).eq('id', op.id));
+  if (op.t === 'del') return must(await sb.from('items').delete().eq('id', op.id));
+}
+// send now; if there is no connection, keep it for later and say so. Other errors are thrown as before.
+async function sendOp(op) {
+  if (outbox().length) { queueOp(op); flushOutbox(); return false; } // keep the order
+  try { await runOp(op); return true; }
+  catch (e) { if (!isNetErr(e)) throw e; queueOp(op); return false; }
+}
+let flushing = false;
+async function flushOutbox() {
+  if (flushing || !S.user || !navigator.onLine) return;
+  let q = outbox(); if (!q.length) return;
+  flushing = true;
+  try {
+    while (q.length) {
+      try { await runOp(q[0]); }
+      catch (e) { if (isNetErr(e)) break; console.error(e); } // a change the server refuses (e.g. the item was deleted) is dropped
+      q = outbox(); q.shift(); LS.set(OB_KEY(), q);
+    }
+  } finally { flushing = false; syncBadge(); }
+  if (!outbox().length && typeof current.refresh === 'function') current.refresh('items');
+}
+// what the server sent, plus what is still waiting here
+function withOutbox(rows, owner, list) {
+  let out = rows.slice();
+  for (const op of outbox()) {
+    if (op.t === 'ins' && op.row.owner_id === owner && op.row.list === list && !out.some((r) => r.id === op.row.id)) out.push({ ...op.row, created_at: op.row.created_at || new Date().toISOString() });
+    if (op.t === 'upd') out = out.map((r) => (r.id === op.id ? { ...r, ...op.patch } : r));
+    if (op.t === 'del') out = out.filter((r) => r.id !== op.id);
+  }
+  return out;
+}
+function syncBadge() {
+  const n = S.user ? outbox().length : 0;
+  offline.textContent = n ? (navigator.onLine ? `שולח ${n} שינויים…` : `אין חיבור. ${n} שינויים יישלחו כשיחזור`) : 'אין חיבור. מוצג מה שנשמר במכשיר';
+  offline.hidden = navigator.onLine && !n;
+}
 const cachedRecipes = (o) => S.recipes[o] || LS.get('cache-r-' + o, null);
-const cachedItems = (o, l) => S.items[o + '|' + l] || LS.get('cache-i-' + o + '|' + l, null);
+const cachedItems = (o, l) => { const c = S.items[o + '|' + l] || LS.get('cache-i-' + o + '|' + l, null); return c && withOutbox(c, o, l); };
 
 // live updates: any change to rows I can see refreshes the open view (shared shopping list etc.)
 function subscribe() {
@@ -389,7 +446,7 @@ async function home() {
       $('#banners').append(b);
     }
   };
-  draw(LS.get('home-counts', null));
+  draw(LS.get('home-counts-' + me(), null));
   const load = async () => {
     try {
       const q = (list, extra) => { let r = sb.from('items').select('id', { count: 'exact', head: true }).eq('owner_id', me()).eq('list', list); return extra ? extra(r) : r; };
@@ -399,7 +456,7 @@ async function home() {
       const g = await sb.from('recipes').select('id', { count: 'exact', head: true }).eq('owner_id', me()).eq('category', GUIDE_CAT);
       const counts = { recipes: r.count, guides: g.count, shopping: s.count, wishlist: w.count, restaurants: x.count };
       if ([r, s, w, x].some((z) => z.error)) return;
-      LS.set('home-counts', counts);
+      LS.set('home-counts-' + me(), counts);
       if (location.hash === '' || location.hash === '#/' || location.hash === '#') draw(counts);
     } catch (e) {}
   };
@@ -562,7 +619,7 @@ const RQ_KEY = () => 'recent-q-' + me();
 const recentQueries = () => LS.get(RQ_KEY(), []);
 function rememberQuery(q) { q = String(q || '').trim(); if (q.length < 2) return; LS.set(RQ_KEY(), [q, ...recentQueries().filter((x) => norm(x) !== norm(q))].slice(0, 8)); }
 /* a search field with a clear button, Esc to clear, and recent searches under it while it is empty */
-function searchBox({ id, label, value = '', onInput, onEnter }) {
+function searchBox({ id, label, value = '', onInput, onEnter, recent = true }) {
   const wrap = document.createElement('div'); wrap.className = 'searchbox';
   wrap.innerHTML = `<div class="sb-field"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
     <input type="search" id="${id}" aria-label="${esc(label)}" placeholder="${esc(label)}…" value="${esc(value)}" enterkeyhint="search" autocomplete="off" spellcheck="false">
@@ -572,7 +629,7 @@ function searchBox({ id, label, value = '', onInput, onEnter }) {
   let t = 0;
   const paintRecent = () => {
     const list = recentQueries();
-    rec.hidden = !!inp.value || document.activeElement !== inp && !wrap.contains(document.activeElement);
+    rec.hidden = !recent || !!inp.value || document.activeElement !== inp && !wrap.contains(document.activeElement);
     if (rec.hidden) return;
     const tip = '<span class="muted">אפשר לחפש מצרך, תגית או כמה מילים יחד, וגם "בלי ביצים".</span>';
     if (!list.length) { rec.innerHTML = tip; return; }
@@ -584,7 +641,7 @@ function searchBox({ id, label, value = '', onInput, onEnter }) {
   wrap.addEventListener('focusout', () => setTimeout(paintRecent, 150));
   inp.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && inp.value) { e.preventDefault(); e.stopPropagation(); inp.value = ''; changed(true); }
-    if (e.key === 'Enter') { e.preventDefault(); rememberQuery(inp.value); inp.blur(); if (onEnter) onEnter(inp.value); }
+    if (e.key === 'Enter') { e.preventDefault(); if (recent) rememberQuery(inp.value); inp.blur(); if (onEnter) onEnter(inp.value); }
   });
   clr.onclick = () => { inp.value = ''; changed(true); inp.focus(); };
   rec.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field
@@ -1040,7 +1097,7 @@ async function listView(list) {
   if (owner !== me()) $('#owners').insertAdjacentHTML('beforeend', `<p class="ro-note">הרשימה של ${esc(nameOf(owner))}${editable ? '. שינויים כאן מתעדכנים גם אצלו/ה.' : '. צפייה בלבד.'}</p>`);
   const body = $('#body');
   let rows = cachedItems(owner, list);
-  const ctx = { owner, list, editable, reload: async () => { rows = await loadItems(owner, list); if (list === 'shopping') normalizeShopping(ctx, rows); draw(); }, rows: () => rows, local: (fn) => { fn(rows); draw(); } };
+  const ctx = { owner, list, editable, reload: async () => { rows = await loadItems(owner, list); if (list === 'shopping') normalizeShopping(ctx, rows); draw(); }, rows: () => rows, local: (fn) => { fn(rows); S.items[owner + '|' + list] = rows; LS.set('cache-i-' + owner + '|' + list, rows); draw(); } };
   const draw = () => { if (rows) (list === 'shopping' ? drawShopping : list === 'wishlist' ? drawWishlist : drawRestaurants)(body, rows, ctx); };
   const add = $('#add'); if (add) add.onclick = () => itemSheet(ctx, null);
   draw();
@@ -1057,7 +1114,7 @@ async function toggleDone(ctx, it, done) {
   const extra = { ...(it.extra || {}) };
   if (ctx.list === 'shopping') { delete extra.trip; if (done) extra.bought_at = new Date().toISOString(); else delete extra.bought_at; }
   ctx.local(() => { it.done = done; it.extra = extra; });
-  try { must(await sb.from('items').update({ done, extra }).eq('id', it.id)); } catch (e) { fail(e); ctx.local(() => { Object.assign(it, prev); }); }
+  try { await sendOp({ t: 'upd', id: it.id, patch: { done, extra } }); } catch (e) { fail(e); ctx.local(() => { Object.assign(it, prev); }); }
 }
 
 /* ---------- shopping: today's list, history by day, everything ever bought ----------
@@ -1162,21 +1219,29 @@ function drawShopNow(box, rows, past, ctx) {
       e.preventDefault();
       const t = inp.value.trim(); if (!t) return;
       inp.value = '';
-      try { await saveItem(ctx, null, { title: t, section: sel.value === '__new' ? '' : sel.value, position: Date.now() / 1000 }); const i2 = document.querySelector('#new-item'); if (i2) i2.focus(); }
-      catch (x) { fail(x); const i2 = document.querySelector('#new-item'); if (i2 && !i2.value) i2.value = t; }
+      const row = { id: crypto.randomUUID(), owner_id: ctx.owner, list: 'shopping', title: t, note: '', link: '', extra: {}, done: false, section: sel.value === '__new' ? '' : sel.value, position: Date.now() / 1000, created_at: new Date().toISOString() };
+      ctx.local((rs) => rs.push(row));
+      const i2 = document.querySelector('#new-item'); if (i2) i2.focus();
+      try { await sendOp({ t: 'ins', row }); }
+      catch (x) { fail(x); ctx.local((rs) => { const i = rs.indexOf(row); if (i >= 0) rs.splice(i, 1); }); const i3 = document.querySelector('#new-item'); if (i3 && !i3.value) i3.value = t; }
     };
   }
   const un = box.querySelector('#uncheck');
   if (un) un.onclick = async () => {
-    try { await Promise.all(ticked.map((r) => { const extra = { ...(r.extra || {}) }; delete extra.bought_at; delete extra.trip; return sb.from('items').update({ done: false, extra }).eq('id', r.id).then(must); })); await ctx.reload(); } catch (e) { fail(e); }
+    try {
+      const ops = ticked.map((r) => { const extra = { ...(r.extra || {}) }; delete extra.bought_at; delete extra.trip; return { r, patch: { done: false, extra } }; });
+      ctx.local(() => ops.forEach(({ r, patch }) => Object.assign(r, patch)));
+      for (const { r, patch } of ops) await sendOp({ t: 'upd', id: r.id, patch });
+    } catch (e) { fail(e); ctx.reload().catch(() => {}); }
   };
   const fin = box.querySelector('#finish');
   if (fin) fin.onclick = async () => {
     const now = new Date().toISOString();
     try {
-      await Promise.all(ticked.map((r) => { const b = (r.extra && r.extra.bought_at) || now; return sb.from('items').update({ extra: { ...(r.extra || {}), bought_at: b, trip: dayKey(b) } }).eq('id', r.id).then(must); }));
+      const ops = ticked.map((r) => { const b = (r.extra && r.extra.bought_at) || now; return { r, patch: { extra: { ...(r.extra || {}), bought_at: b, trip: dayKey(b) } } }; });
+      ctx.local(() => ops.forEach(({ r, patch }) => Object.assign(r, patch)));
+      for (const { r, patch } of ops) await sendOp({ t: 'upd', id: r.id, patch });
       toast(left ? 'מה שנקנה עבר להיסטוריה. השאר נשאר ברשימה' : 'הקנייה נשמרה בהיסטוריה');
-      await ctx.reload();
     } catch (e) { fail(e); }
   };
 }
@@ -1261,24 +1326,49 @@ function drawWishlist(body, rows, ctx) {
     : '<p class="empty">עוד אין כאן כלום. מוסיפים עם הכפתור למעלה.</p>';
   wireCards(body, rows, ctx);
 }
+// restaurants: search (name, food, area, notes) and a chip per city once there are a few; both look across the two tabs
+const cityOf = (it) => ((it.extra && it.extra.area) || '').split(/[,·]/)[0].trim();
 function drawRestaurants(body, rows, ctx) {
   let tab = LS.get('rest-tab', 'want');
+  const city = LS.get('rest-city', '');
   const tabs = [['want', 'רוצה לנסות'], ['been', 'היינו ואהבנו']];
-  const list = rows.filter((r) => (r.section || 'want') === tab);
+  const cities = [...new Set(rows.map(cityOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'he'));
+  if (!body.querySelector('#rest-list')) {
+    body.innerHTML = `<div id="rest-sb"></div><div class="chips scroll" id="rest-cities" role="group" aria-label="סינון לפי עיר"></div><div class="tabs chips" id="rest-tabs"></div><p class="count" id="rest-count" aria-live="polite"></p><div id="rest-list"></div>`;
+    if (rows.length > 6) {
+      const sb = searchBox({ id: 'rq', label: 'חיפוש מסעדה, אוכל או אזור', value: ctx.rq || '', recent: false, onInput: (v) => { ctx.rq = v; drawRestaurants(body, ctx.rows(), ctx); } });
+      body.querySelector('#rest-sb').append(sb);
+    }
+  }
+  const q = (ctx.rq || '').trim();
+  const { want, not } = parseQuery(q);
+  const textOf = (it) => { const x = it.extra || {}; return norm([it.title, x.cuisine, x.area, it.note, x.order].join(' ')); };
+  const match = (it) => (!city || cityOf(it) === city) && want.every((t) => hasWord(textOf(it), t)) && !not.some((t) => hasWord(textOf(it), t));
+  const searching = !!q || !!city;
+  const list = rows.filter((r) => match(r) && (searching || (r.section || 'want') === tab));
   const card = (it) => {
-    const x = it.extra || {}, links = [it.link, ...(x.links || [])].filter(Boolean);
-    return `<article class="icard" data-id="${it.id}"><div class="top"><b>${esc(it.title)}</b>${x.rating ? `<span class="pill">${esc(x.rating)}</span>` : ''}</div>
+    const x = it.extra || {}, links = [it.link, ...(x.links || [])].filter(Boolean), been = (it.section || 'want') === 'been';
+    return `<article class="icard" data-id="${it.id}"><div class="top"><b>${q ? markTitle(it.title, q) : esc(it.title)}</b>${searching && been ? '<span class="pill">היינו</span>' : ''}${x.rating ? `<span class="pill">${esc(x.rating)}</span>` : ''}</div>
       ${x.cuisine || x.area ? `<div class="meta">${[x.cuisine, x.area].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
       ${it.note ? `<div class="note">${mdInline(it.note)}</div>` : ''}${x.order ? `<div><b>מה להזמין:</b> ${esc(x.order)}</div>` : ''}
       <div class="row">${links.map((l, i) => linkHTML(l, links.length > 1 ? `פוסט ${i + 1}` : 'לפוסט')).join('')}
         ${x.area || it.title ? `<a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(it.title.replace(/\(.*?\)/g, '') + ' ' + (x.area || ''))}">מפה</a>` : ''}
-        ${ctx.editable ? `${tab === 'want' ? '<button class="reset" type="button" data-been>היינו!</button>' : ''}<button class="reset" type="button" data-edit>עריכה</button>` : ''}</div></article>`;
+        ${ctx.editable ? `${!been ? `<button class="reset" type="button" data-been aria-label="היינו ב${esc(it.title)}">היינו!</button>` : ''}<button class="reset" type="button" data-edit aria-label="עריכה: ${esc(it.title)}">עריכה</button>` : ''}</div></article>`;
   };
-  body.innerHTML = `<div class="tabs chips">${tabs.map(([k, t]) => `<button type="button" class="chip" data-tab="${k}" aria-pressed="${k === tab}">${t} (${rows.filter((r) => (r.section || 'want') === k).length})</button>`).join('')}</div>
-    ${list.length ? `<div class="cards">${list.map(card).join('')}</div>` : `<p class="empty">${tab === 'want' ? 'עוד אין מסעדות ברשימה.' : 'כשתסמנו "היינו!" על מסעדה, היא תעבור לכאן.'}</p>`}`;
-  body.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { LS.set('rest-tab', b.dataset.tab); drawRestaurants(body, rows, ctx); }; });
-  body.querySelectorAll('[data-been]').forEach((b) => { b.onclick = () => { const it = rows.find((r) => r.id === b.closest('[data-id]').dataset.id); itemSheet(ctx, it, { section: 'been' }); }; });
-  wireCards(body, rows, ctx);
+  const cc = body.querySelector('#rest-cities');
+  cc.hidden = cities.length < 3;
+  cc.innerHTML = cities.length < 3 ? '' : ['', ...cities].map((c) => `<button type="button" class="chip" data-city="${esc(c)}" aria-pressed="${c === city}">${c ? esc(c) : 'כל הערים'}<span class="n">${c ? rows.filter((r) => cityOf(r) === c).length : rows.length}</span></button>`).join('');
+  cc.querySelectorAll('[data-city]').forEach((b) => { b.onclick = () => { LS.set('rest-city', b.dataset.city); drawRestaurants(body, rows, ctx); }; });
+  const tb = body.querySelector('#rest-tabs');
+  tb.hidden = searching;
+  tb.innerHTML = tabs.map(([k, t]) => `<button type="button" class="chip" data-tab="${k}" aria-pressed="${k === tab}">${t} (${rows.filter((r) => (r.section || 'want') === k).length})</button>`).join('');
+  tb.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { LS.set('rest-tab', b.dataset.tab); drawRestaurants(body, rows, ctx); }; });
+  body.querySelector('#rest-count').textContent = searching ? (list.length === 1 ? 'מסעדה אחת' : `${list.length} מסעדות`) : '';
+  body.querySelector('#rest-list').innerHTML = list.length ? `<div class="cards">${list.map(card).join('')}</div>`
+    : `<p class="empty">${searching ? 'לא מצאתי מסעדה מתאימה.' : tab === 'want' ? 'עוד אין מסעדות ברשימה.' : 'כשתסמנו "היינו!" על מסעדה, היא תעבור לכאן.'}</p>`;
+  const lst = body.querySelector('#rest-list');
+  lst.querySelectorAll('[data-been]').forEach((b) => { b.onclick = () => { const it = rows.find((r) => r.id === b.closest('[data-id]').dataset.id); itemSheet(ctx, it, { section: 'been' }); }; });
+  wireCards(lst, rows, ctx);
 }
 function wireCards(body, rows, ctx) {
   externalLinks(body);
@@ -1472,7 +1562,7 @@ function settingsView() {
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch (x) { fail(x); }
   };
-  $('#out').onclick = async () => { if (!confirm('לצאת מהחשבון? במכשיר הזה יימחקו גם ההעדפות והנתונים השמורים.')) return; await sb.auth.signOut(); localStorage.clear(); location.hash = ''; location.reload(); };
+  $('#out').onclick = async () => { const pend = outbox().length; if (!confirm(pend ? `יש ${pend} שינויים ברשימות שעוד לא נשלחו, והם יימחקו. לצאת בכל זאת?` : 'לצאת מהחשבון? במכשיר הזה יימחקו גם ההעדפות והנתונים השמורים.')) return; await sb.auth.signOut(); localStorage.clear(); location.hash = ''; location.reload(); };
 }
 async function importData(data, status) {
   if (!data || data.app !== 'hamitbach' || !Array.isArray(data.recipes)) throw new Error('זה לא קובץ של המטבח');
@@ -1558,18 +1648,21 @@ window.addEventListener('hashchange', async () => {
 });
 
 const offline = document.createElement('div'); offline.className = 'offline'; offline.textContent = 'אין חיבור. מוצג מה שנשמר במכשיר'; offline.hidden = navigator.onLine; document.body.append(offline);
-addEventListener('online', () => { offline.hidden = true; if (current.refresh) current.refresh(); });
-addEventListener('offline', () => { offline.hidden = false; });
+addEventListener('online', () => { syncBadge(); flushOutbox(); if (current.refresh) current.refresh(); });
+addEventListener('offline', () => { syncBadge(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') flushOutbox(); });
+setInterval(flushOutbox, 20000);
 
 async function boot() {
   if (!sb) { app.innerHTML = `<div class="auth"><h1>${ICON_SVG} המטבח</h1><p class="empty">האפליקציה עוד לא מחוברת לשרת (חסרות הגדרות ב־config.js).</p></div>`; return; }
   const { data: { session } } = await sb.auth.getSession();
   S.user = session ? session.user : null;
   if (S.user) {
-    const c = LS.get('cache-shares', null); if (c) { S.shares = c.shares; S.people = c.people; S.profile = c.people[me()]; }
+    const c = LS.get('cache-shares-' + me(), null); if (c) { S.shares = c.shares; S.people = c.people; S.profile = c.people[me()]; }
     if (!S.profile) S.profile = { id: me(), email: S.user.email, name: (S.user.user_metadata && S.user.user_metadata.name) || '' };
     try { await loadShares(); } catch (e) {}
     subscribe();
+    syncBadge(); flushOutbox();
   }
   route();
 }
