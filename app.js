@@ -1332,7 +1332,8 @@ function drawRestaurants(body, rows, ctx) {
   let tab = LS.get('rest-tab', 'want');
   const city = LS.get('rest-city', '');
   const tabs = [['want', 'רוצה לנסות'], ['been', 'היינו ואהבנו']];
-  const cities = [...new Set(rows.map(cityOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'he'));
+  // a city gets a chip once two places share it (a lone street name or village stays out of the row)
+  const cities = [...new Set(rows.map(cityOf).filter((c) => c && rows.filter((r) => cityOf(r) === c).length > 1))].sort((a, b) => a.localeCompare(b, 'he'));
   if (!body.querySelector('#rest-list')) {
     body.innerHTML = `<div id="rest-sb"></div><div class="chips scroll" id="rest-cities" role="group" aria-label="סינון לפי עיר"></div><div class="tabs chips" id="rest-tabs"></div><p class="count" id="rest-count" aria-live="polite"></p><div id="rest-list"></div>`;
     if (rows.length > 6) {
@@ -1356,8 +1357,8 @@ function drawRestaurants(body, rows, ctx) {
         ${ctx.editable ? `${!been ? `<button class="reset" type="button" data-been aria-label="היינו ב${esc(it.title)}">היינו!</button>` : ''}<button class="reset" type="button" data-edit aria-label="עריכה: ${esc(it.title)}">עריכה</button>` : ''}</div></article>`;
   };
   const cc = body.querySelector('#rest-cities');
-  cc.hidden = cities.length < 3;
-  cc.innerHTML = cities.length < 3 ? '' : ['', ...cities].map((c) => `<button type="button" class="chip" data-city="${esc(c)}" aria-pressed="${c === city}">${c ? esc(c) : 'כל הערים'}<span class="n">${c ? rows.filter((r) => cityOf(r) === c).length : rows.length}</span></button>`).join('');
+  cc.hidden = cities.length < 2;
+  cc.innerHTML = cities.length < 2 ? '' : ['', ...cities].map((c) => `<button type="button" class="chip" data-city="${esc(c)}" aria-pressed="${c === city}">${c ? esc(c) : 'כל הערים'}<span class="n">${c ? rows.filter((r) => cityOf(r) === c).length : rows.length}</span></button>`).join('');
   cc.querySelectorAll('[data-city]').forEach((b) => { b.onclick = () => { LS.set('rest-city', b.dataset.city); drawRestaurants(body, rows, ctx); }; });
   const tb = body.querySelector('#rest-tabs');
   tb.hidden = searching;
