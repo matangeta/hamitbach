@@ -152,7 +152,8 @@ function withOutbox(rows, owner, list) {
 }
 function syncBadge() {
   const n = S.user ? outbox().length : 0;
-  offline.textContent = n ? (navigator.onLine ? `שולח ${n} שינויים…` : `אין חיבור. ${n} שינויים יישלחו כשיחזור`) : 'אין חיבור. מוצג מה שנשמר במכשיר';
+  const ch = n === 1 ? 'שינוי אחד' : `${n} שינויים`;
+  offline.textContent = n ? (navigator.onLine ? `שולח ${ch}…` : `אין חיבור. ${ch} יישלח${n === 1 ? '' : 'ו'} כשיחזור`) : 'אין חיבור. מוצג מה שנשמר במכשיר';
   offline.hidden = navigator.onLine && !n;
 }
 const cachedRecipes = (o) => S.recipes[o] || LS.get('cache-r-' + o, null);
@@ -1563,7 +1564,7 @@ function settingsView() {
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch (x) { fail(x); }
   };
-  $('#out').onclick = async () => { const pend = outbox().length; if (!confirm(pend ? `יש ${pend} שינויים ברשימות שעוד לא נשלחו, והם יימחקו. לצאת בכל זאת?` : 'לצאת מהחשבון? במכשיר הזה יימחקו גם ההעדפות והנתונים השמורים.')) return; await sb.auth.signOut(); localStorage.clear(); location.hash = ''; location.reload(); };
+  $('#out').onclick = async () => { const pend = outbox().length; if (!confirm(pend ? `${pend === 1 ? 'יש שינוי אחד' : `יש ${pend} שינויים`} ברשימות שעוד לא נשלח${pend === 1 ? "" : "ו"}, ו${pend === 1 ? "הוא יימחק" : "הם יימחקו"} אם תצאו. לצאת בכל זאת?` : 'לצאת מהחשבון? במכשיר הזה יימחקו גם ההעדפות והנתונים השמורים.')) return; await sb.auth.signOut(); localStorage.clear(); location.hash = ''; location.reload(); };
 }
 async function importData(data, status) {
   if (!data || data.app !== 'hamitbach' || !Array.isArray(data.recipes)) throw new Error('זה לא קובץ של המטבח');
