@@ -7,7 +7,7 @@ const app = document.getElementById('app');
 const configured = /^https:\/\//.test(CFG.supabaseUrl || '') && CFG.supabaseKey && !/^__/.test(CFG.supabaseKey);
 const sb = configured ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 const APP_URL = location.origin + location.pathname;
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 
 /* ---------- small helpers ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -288,7 +288,7 @@ function ownerChips(scope, onPick) {
   }
   return box;
 }
-function sheet(title, inner) {
+function sheet(title, inner, onClose) {
   const bg = document.createElement('div'); bg.className = 'sheet-bg'; bg.dir = 'rtl'; bg.lang = 'he';
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <div class="row"><h2>${esc(title)}</h2><span class="spacer"></span><button type="button" class="btn" data-close>סגירה</button></div>${inner}</div>`;
@@ -297,7 +297,7 @@ function sheet(title, inner) {
   document.body.style.overflow = 'hidden';
   // focus moves into the dialog, Tab stays inside it, and goes back to the button that opened it on close
   const dlg = bg.querySelector('.sheet'); dlg.tabIndex = -1; dlg.focus({ preventScroll: true });
-  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); document.body.style.overflow = ''; if (opener && opener.isConnected && opener.focus) opener.focus({ preventScroll: true }); };
+  const close = () => { if (!bg.isConnected) return; bg.remove(); if (onClose) onClose(); document.removeEventListener('keydown', onKey); document.body.style.overflow = ''; if (opener && opener.isConnected && opener.focus) opener.focus({ preventScroll: true }); };
   const onKey = (e) => {
     if (e.key === 'Escape') close();
     if (e.key === 'Tab') {
@@ -754,7 +754,7 @@ function renderRecipeBody(r, opts) {
     ${opts.note || ''}
     <h1 class="r-title">${esc(r.title)}</h1>
     ${(r.tags || []).length ? `<p style="margin:0 0 6px">${r.tags.map((t) => `<span class="badge">${esc(tagLabel(t))}</span>`).join(' ')}</p>` : ''}
-    <div class="row r-actions">${opts.actions || ''}<button type="button" class="btn" id="awake" aria-pressed="false" hidden>מסך דולק</button></div>
+    <div class="row r-actions">${opts.actions || ''}<button type="button" class="btn" id="cook" hidden>מצב בישול</button><button type="button" class="btn" id="awake" aria-pressed="false" hidden>מסך דולק</button></div>
     <p class="hint" id="hint">לחצו על כמות כדי לשנות אותה, וכל שאר הכמויות יתעדכנו. לחיצה על מצרך או שלב מסמנת אותו. <button type="button" class="reset" id="reset" hidden>חזרה לכמות המקורית</button><button type="button" class="reset" id="unticks" hidden>ניקוי הסימונים</button></p>
     <article class="content">${mdBlock(stripTagLines(r.body, r.tags))}</article>
     ${opts.foot || ''}`;
@@ -779,6 +779,16 @@ function renderRecipeBody(r, opts) {
   content.addEventListener('click', (e) => { if (e.target.closest('.q, .q-edit, a')) return; const li = e.target.closest('li'); if (li && lis.includes(li)) toggleTick(li); });
   $('#unticks').onclick = () => { saved.length = 0; paintTicks(); };
   paintTicks();
+  // cooking mode: one step at a time, big type, timers found in the step text
+  const stepLis = lis.filter((li) => li.parentElement && li.parentElement.matches('.content > ol'));
+  if (stepLis.length > 1) {
+    $('#cook').hidden = false;
+    $('#cook').onclick = () => cookMode(r.title, {
+      steps: stepLis, ingr: lis.filter((li) => li.closest('.ingr')),
+      ticked: (li) => saved.includes(lis.indexOf(li)),
+      tick: (li, on) => { const i = lis.indexOf(li), at = saved.indexOf(i); if (on && at < 0) saved.push(i); if (!on && at >= 0) saved.splice(at, 1); paintTicks(); },
+    });
+  }
   // keep the screen on while cooking
   const aw = $('#awake');
   if ('wakeLock' in navigator) {
@@ -816,6 +826,108 @@ function renderRecipeBody(r, opts) {
   });
   apply();
   return { content, factor: () => factors[key] || 1 };
+}
+/* ---------- cooking mode ---------- */
+// times written in a step ("10 דקות", "20-25 דקות", "שעה וחצי", "חצי שעה") become timer buttons
+function stepTimes(text) {
+  const t = ' ' + text.replace(/[\u0591-\u05C7]/g, '') + ' ', out = [];
+  const add = (sec, label) => { if (sec > 0 && sec <= 12 * 3600 && !out.some((x) => x.sec === sec)) out.push({ sec, label }); };
+  const num = (x) => parseFloat(String(x).replace(',', '.'));
+  const re = /(\d+(?:[.,]\d+)?)(?:\s*(?:[-–]|עד)\s*(\d+(?:[.,]\d+)?))?\s*(שניות|שנייה|דקות|דקה|דק[׳']|שעות|שעה)(\s*וחצי)?/g;
+  let m;
+  while ((m = re.exec(t))) {
+    const u = /^שני/.test(m[3]) ? 1 : /^דק/.test(m[3]) ? 60 : 3600;
+    const v = num(m[1]) + (m[4] && u === 3600 ? 0.5 : 0);
+    const nice = u === 1 ? `${m[1]} שניות` : u === 60 ? `${m[1]} דק׳` : `${v} ${v === 1 ? 'שעה' : 'שעות'}`;
+    add(Math.round(v * u), nice);
+  }
+  // times in words, once the numbers are taken out
+  let w = t.replace(re, ' ');
+  for (const [ph, sec] of [['שעתיים', 7200], ['שעה וחצי', 5400], ['רבע שעה', 900], ['חצי שעה', 1800], ['שעה', 3600], ['דקה', 60]]) {
+    const rx = new RegExp('(^|[\\s(,.־-])[כלבו]{0,2}' + ph + '(?=[\\s,.)!]|$)');
+    if (rx.test(w)) { add(sec, ph); w = w.replace(rx, ' '); }
+  }
+  return out.slice(0, 3);
+}
+const mmss = (s) => { s = Math.max(0, Math.ceil(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+// timers keep running while the app is open, also after closing cooking mode
+const TIMERS = [];
+let timerTick = null, audio = null;
+function beep() {
+  try {
+    if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
+    if (!audio) return;
+    [0, 0.45, 0.9].forEach((at) => { const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = 880; o.connect(g); g.connect(audio.destination); const t0 = audio.currentTime + at; g.gain.setValueAtTime(0.25, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.35); o.start(t0); o.stop(t0 + 0.4); });
+  } catch (e) { /* no sound on this device */ }
+}
+function runTimers() {
+  if (timerTick) return;
+  timerTick = setInterval(() => {
+    for (const tm of TIMERS) if (!tm.paused && !tm.done && tm.end <= Date.now()) { tm.done = true; beep(); toast(`הטיימר של ${tm.label} הסתיים`); }
+    document.dispatchEvent(new Event('timers'));
+    if (!TIMERS.some((x) => !x.done && !x.paused)) { clearInterval(timerTick); timerTick = null; }
+  }, 500);
+}
+function startTimer(label, sec) {
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) { audio = null; }
+  TIMERS.push({ id: Date.now() + Math.random(), label, sec, end: Date.now() + sec * 1000, paused: false, left: sec, done: false });
+  runTimers(); document.dispatchEvent(new Event('timers'));
+}
+function cookMode(title, { steps, ingr, ticked, tick }) {
+  const textOf = (li) => { const c = li.cloneNode(true); c.querySelectorAll('.tick').forEach((x) => x.remove()); return c; };
+  let at = steps.findIndex((li) => !ticked(li)); if (at < 0) at = 0;
+  let lock = null;
+  const bg = sheet(title, `<div class="cook">
+      <p class="cook-n" id="cook-n" aria-live="polite"></p>
+      <details class="cook-ing"><summary>מצרכים</summary><ul id="cook-ing"></ul></details>
+      <div class="cook-step" id="cook-step"></div>
+      <div class="row" id="cook-times"></div>
+      <div id="cook-timers" class="cook-timers" aria-live="polite"></div>
+      <div class="cook-nav"><button type="button" class="btn" id="cook-prev">הקודם</button><button type="button" class="btn primary" id="cook-next">הבא</button></div>
+    </div>`, () => { document.removeEventListener('visibilitychange', onVis); document.removeEventListener('timers', onTimers); if (lock) lock.release(); });
+  bg.classList.add('cook-bg');
+  const q = (s) => bg.querySelector(s);
+  q('#cook-ing').innerHTML = ingr.map((li) => `<li>${textOf(li).innerHTML}</li>`).join('');
+  const grab = async () => { try { if ('wakeLock' in navigator && !lock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } } catch (e) { /* screen may still dim */ } };
+  const onVis = () => { if (document.visibilityState === 'visible' && bg.isConnected) grab(); };
+  const drawTimers = () => {
+    const box = q('#cook-timers'); if (!box) return;
+    box.innerHTML = TIMERS.map((tm) => {
+      const left = tm.done ? 0 : tm.paused ? tm.left : (tm.end - Date.now()) / 1000;
+      return `<div class="cook-timer${tm.done ? ' done' : ''}" data-t="${tm.id}"><span>${esc(tm.label)}</span><b dir="ltr">${tm.done ? 'הסתיים' : mmss(left)}</b>
+        ${tm.done ? '' : `<button type="button" class="reset" data-pause>${tm.paused ? 'המשך' : 'השהייה'}</button>`}<button type="button" class="reset" data-stop aria-label="הסרת הטיימר: ${esc(tm.label)}">${tm.done ? 'סגירה' : 'ביטול'}</button></div>`;
+    }).join('');
+  };
+  const onTimers = () => { if (!bg.isConnected) { document.removeEventListener('timers', onTimers); return; } drawTimers(); };
+  document.addEventListener('timers', onTimers);
+  q('#cook-timers').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-t]'); if (!row) return; const tm = TIMERS.find((x) => String(x.id) === row.dataset.t); if (!tm) return;
+    if (e.target.closest('[data-stop]')) TIMERS.splice(TIMERS.indexOf(tm), 1);
+    else if (e.target.closest('[data-pause]')) { if (tm.paused) { tm.end = Date.now() + tm.left * 1000; tm.paused = false; runTimers(); } else { tm.left = (tm.end - Date.now()) / 1000; tm.paused = true; } }
+    drawTimers();
+  });
+  const draw = () => {
+    const li = steps[at];
+    q('#cook-n').textContent = `שלב ${at + 1} מתוך ${steps.length}`;
+    const st = q('#cook-step'); st.innerHTML = ''; st.append(...textOf(li).childNodes); externalLinks(st);
+    const times = stepTimes(st.textContent);
+    q('#cook-times').innerHTML = times.map((x, i) => `<button type="button" class="btn" data-sec="${x.sec}" data-i="${i}">טיימר ${esc(x.label)}</button>`).join('');
+    q('#cook-times').querySelectorAll('[data-sec]').forEach((b) => { b.onclick = () => { const x = times[+b.dataset.i]; startTimer(`שלב ${at + 1} (${x.label})`, x.sec); }; });
+    q('#cook-prev').disabled = at === 0;
+    q('#cook-next').textContent = at === steps.length - 1 ? 'סיימתי' : 'הבא';
+    drawTimers();
+  };
+  q('#cook-prev').onclick = () => { if (at > 0) { at--; tick(steps[at], false); draw(); } };
+  q('#cook-next').onclick = () => { tick(steps[at], true); if (at < steps.length - 1) { at++; draw(); q('#cook-step').focus({ preventScroll: true }); } else { bg.close(); toast('בתיאבון!'); } };
+  q('#cook-step').tabIndex = -1;
+  // RTL: the left arrow moves forward
+  bg.addEventListener('keydown', (e) => { if (e.target.closest('input, textarea, summary')) return; if (e.key === 'ArrowLeft') q('#cook-next').click(); if (e.key === 'ArrowRight') q('#cook-prev').click(); });
+  // swipe between steps
+  let x0 = null;
+  q('#cook-step').addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  q('#cook-step').addEventListener('touchend', (e) => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 60) (dx < 0 ? q('#cook-next') : q('#cook-prev')).click(); });
+  document.addEventListener('visibilitychange', onVis);
+  grab(); draw();
 }
 async function recipeView(id) {
   app.innerHTML = '<p class="loading">טוען…</p>';
