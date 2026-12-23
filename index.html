@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>המטבח</title>
-<meta name="theme-color" content="#2f6b46">
+<meta name="theme-color" content="#2f6b46" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141915" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="המטבח">
@@ -14,7 +15,8 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Secular+One&family=Assistant:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Secular+One&family=Assistant:wght@400;600;700&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Secular+One&family=Assistant:wght@400;600;700&display=swap"></noscript>
 <style>
 :root {
   --bg: #f4f6f1;          /* flour-dusted counter, faint basil tint */
@@ -71,7 +73,7 @@ a { color: var(--basil); }
 .tile.main small { color: var(--bg); opacity: .85; }
 .events { position: sticky; bottom: 0; margin-top: 16px; padding-block: 10px max(10px, env(safe-area-inset-bottom, 0px)); background: linear-gradient(to bottom, transparent, var(--bg) 30%); display: grid; gap: 8px; }
 .event-btn { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 14px 18px; border-radius: 18px; text-decoration: none;
-  background: var(--paprika); color: #fff; box-shadow: 0 4px 14px rgb(0 0 0 / .15); }
+  background: var(--paprika); color: var(--bg); box-shadow: 0 4px 14px rgb(0 0 0 / .15); }
 .event-btn b { font-family: var(--font-display); font-weight: 400; font-size: 1.35rem; display: block; line-height: 1.2; }
 .event-btn small { opacity: .9; font-size: .92rem; }
 .event-btn > span:last-child { font-size: 1.4rem; }
@@ -93,7 +95,8 @@ a { color: var(--basil); }
 .listpage ul.tasks label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px; cursor: pointer; }
 .listpage ul.tasks input { width: 22px; height: 22px; margin: 2px 0 0; accent-color: var(--basil); flex: none; }
 .listpage li.done span { text-decoration: line-through; color: var(--muted); }
-.bought { margin-top: 28px; opacity: .6; }
+.bought { margin-top: 28px; }
+.bought .tasks, .bought .icard { background: var(--bg); }
 .bought h2 { font-size: 1.1rem !important; color: var(--muted); margin: 0 0 6px !important; }
 .listpage .bought ul.tasks { background: var(--bg); }
 .empty { color: var(--muted); background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 14px 16px; margin: 6px 0; }
@@ -271,17 +274,84 @@ input:focus, select:focus, textarea.inp:focus { outline: 2px solid var(--basil);
 .fab { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); left: max(18px, env(safe-area-inset-left, 0px)); z-index: 6; border-radius: 999px; padding: 12px 20px; box-shadow: 0 6px 18px rgb(0 0 0 / .18); }
 .banner { background: var(--basil-soft); border-radius: 12px; padding: 10px 14px; margin: 0 0 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .banner .spacer { flex: 1; }
-.offline { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 6px); left: 50%; transform: translateX(-50%); z-index: 30; background: var(--paprika); color: #fff; border-radius: 999px; padding: 3px 14px; font-size: .85rem; font-weight: 600; }
+.offline { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 6px); left: 50%; transform: translateX(-50%); z-index: 30; background: var(--paprika); color: var(--bg); border-radius: 999px; padding: 3px 14px; font-size: .85rem; font-weight: 600; }
 .loading { color: var(--muted); padding: 30px 0; text-align: center; }
 .danger { color: var(--paprika) !important; border-color: var(--paprika) !important; }
+
+/* ---------- v1.8: UX level-up ---------- */
+[hidden] { display: none !important; } /* .field and .row set display, which used to beat the hidden attribute */
+/* touch targets: 44px for every button, 40px for filter chips */
+.btn { min-height: 44px; box-sizing: border-box; }
+.chip { min-height: 40px; box-sizing: border-box; display: inline-flex; align-items: center; white-space: nowrap; }
+.icon-btn { width: 44px; height: 44px; }
+.scale button { width: 40px; height: 42px; }
+.scale output { min-width: 44px; }
+.bar .btn { padding-inline: 12px; }
+.reset { min-height: 36px; }
+/* filters: one row that scrolls sideways instead of a wall of chips */
+.chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+  margin-inline: -16px; padding-inline: 16px; padding-block: 2px 4px; scroll-padding-inline: 16px;
+  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.chips.scroll::-webkit-scrollbar { display: none; }
+.chips.scroll .chip.tag { margin-inline-start: 0; }
+@media (min-width: 760px) { .chips.scroll { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding-inline: 0; mask-image: none; } }
+.chip .n { color: var(--muted); font-weight: 400; font-size: .85em; margin-inline-start: 4px; font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"] .n { color: inherit; }
+.count { color: var(--muted); font-size: .9rem; margin: 6px 0 0; }
+/* home: search + recently opened */
+.recent { margin-top: 14px; }
+.recent h2 { font-size: .95rem; color: var(--muted); margin: 0 0 6px; }
+.recent .list a { padding: 10px 14px; font-weight: 600; }
+.tiles .tile.half { grid-column: auto; grid-template-columns: auto 1fr; align-items: center; }
+/* recipe: actions under the title, cooking helpers */
+.r-actions { margin: 4px 0 10px; gap: 6px; }
+.r-actions .btn { padding-inline: 12px; font-size: .95rem; }
+.btn[aria-pressed="true"] { background: var(--basil-soft); border-color: var(--basil); color: var(--basil); }
+.content li.ticked, .content li.ticked .q { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--muted); }
+.content li.ticked .q { background: none; }
+.content .ingr li, .content ol > li { cursor: pointer; border-radius: 6px; }
+.content .ingr li:hover, .content ol > li:hover { background: var(--basil-soft); }
+.ing-pick { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 46vh; overflow-y: auto; }
+.ing-pick label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 4px; min-height: 44px; box-sizing: border-box; cursor: pointer; }
+.ing-pick input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--basil); flex: none; }
+.ing-pick .pill { margin-inline-start: auto; }
+.tick { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; }
+.tick:focus-visible { position: static; width: auto; height: auto; clip: auto; overflow: visible; margin-inline-end: 6px; border: 1px solid var(--basil); border-radius: 6px; background: var(--card); padding: 0 6px; }
+/* smart search */
+.searchbox { margin: 4px 0 6px; }
+.sb-field { position: relative; }
+.sb-field > svg { position: absolute; inset-inline-start: 12px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; stroke: var(--muted); fill: none; stroke-width: 1.8; stroke-linecap: round; pointer-events: none; }
+.sb-field input[type=search] { padding-inline: 40px 46px; min-height: 46px; }
+.sb-field input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.sb-clear { position: absolute; inset-inline-end: 1px; top: 1px; bottom: 1px; width: 44px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; border-radius: 10px; }
+.sb-clear svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
+.sb-clear:hover { color: var(--ink); }
+.sb-recent { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; font-size: .9rem; }
+.chip.sm { min-height: 36px; padding: 2px 12px; font-size: .92rem; }
+.results a { align-items: flex-start; }
+.results .why { display: block; color: var(--muted); font-weight: 400; font-size: .88rem; margin-top: 2px; }
+mark { background: var(--paprika-soft); color: inherit; border-radius: 3px; padding: 0 1px; }
+.home-search { margin: 0 0 4px; }
+#hs-res { margin: 0 0 10px; }
+#hs-res .reset { margin-top: 4px; }
+/* shopping add row: the add button sits next to the field */
+.addrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.addrow select { grid-column: 1 / -1; width: 100%; order: 1; }
+@media (min-width: 560px) { .addrow { grid-template-columns: 1fr 180px auto; } .addrow select { grid-column: auto; order: 0; } .addrow .btn { order: 1; } }
+/* toast: bottom, announced, can carry an undo */
+.toast-g { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); z-index: 40;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); box-sizing: border-box;
+  background: var(--ink); color: var(--bg); border-radius: 14px; padding: 10px 16px; font-weight: 600; box-shadow: 0 6px 18px rgb(0 0 0 / .2); }
+.toast-g button { border: 0; background: none; color: inherit; text-decoration: underline; font-weight: 700; min-height: 36px; padding: 0 4px; }
+@media (prefers-reduced-motion: no-preference) { .toast-g:not([hidden]) { animation: up .18s ease-out; } }
 </style>
 </head>
 <body>
 <div id="app" dir="rtl" lang="he"><p class="loading">טוען…</p></div>
-<script src="config.js?v=1.7.1"></script>
-<script src="vendor/supabase.js?v=1.7.1"></script>
-<script src="vendor/marked.js?v=1.7.1"></script>
-<script src="vendor/purify.js?v=1.7.1"></script>
-<script src="app.js?v=1.7.1"></script>
+<script src="config.js?v=1.8.0"></script>
+<script src="vendor/supabase.js?v=1.8.0"></script>
+<script src="vendor/marked.js?v=1.8.0"></script>
+<script src="vendor/purify.js?v=1.8.0"></script>
+<script src="app.js?v=1.8.0"></script>
 </body>
 </html>

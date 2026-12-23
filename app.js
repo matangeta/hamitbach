@@ -7,7 +7,7 @@ const app = document.getElementById('app');
 const configured = /^https:\/\//.test(CFG.supabaseUrl || '') && CFG.supabaseKey && !/^__/.test(CFG.supabaseKey);
 const sb = configured ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
 const APP_URL = location.origin + location.pathname;
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.8.0';
 
 /* ---------- small helpers ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,10 +17,20 @@ const mdBlock = (md) => purify(window.marked.parse(md || ''));
 const mdInline = (md) => purify(window.marked.parseInline(md || ''));
 const $ = (sel, root = app) => root.querySelector(sel);
 const go = (h) => { if (location.hash === h) route(); else location.hash = h; };
-function toast(msg) {
+// a short message at the bottom, read out by screen readers; an optional action (e.g. undo) keeps it up longer
+function toast(msg, action) {
   let t = document.getElementById('toast-g');
-  if (!t) { t = document.createElement('div'); t.id = 'toast-g'; t.className = 'offline'; t.style.background = 'var(--basil)'; document.body.append(t); }
-  t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => { t.hidden = true; }, 2600);
+  if (!t) { t = document.createElement('div'); t.id = 'toast-g'; t.className = 'toast-g'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.append(t); }
+  t.textContent = msg;
+  if (action) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = action.label;
+    b.onclick = () => { t.hidden = true; action.run(); };
+    t.append(b);
+  }
+  const hide = () => { t._h = setTimeout(() => { t.hidden = true; }, action ? 6000 : 2600); };
+  t.onfocusin = t.onpointerenter = () => clearTimeout(t._h);
+  t.onfocusout = t.onpointerleave = () => { clearTimeout(t._h); hide(); };
+  t.hidden = false; clearTimeout(t._h); hide();
 }
 const fail = (e) => { console.error(e); toast(e && e.message && /network|fetch/i.test(e.message) ? 'אין חיבור לאינטרנט כרגע' : 'משהו השתבש. נסו שוב'); };
 const must = ({ data, error }) => { if (error) throw error; return data; };
@@ -200,7 +210,8 @@ function toText(content) {
     else if (t === 'HR') lines.push('');
     else if (t === 'BLOCKQUOTE') c.querySelectorAll('p').forEach((p) => lines.push(p.textContent.trim()));
     else walk(c); } };
-  walk(content);
+  const clean = content.cloneNode(true); clean.querySelectorAll('.tick').forEach((x) => x.remove());
+  walk(clean);
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/(\d[½¼¾⅓⅔⅛])/g, '$1‎').trim();
 }
 
@@ -223,9 +234,21 @@ function sheet(title, inner) {
   const bg = document.createElement('div'); bg.className = 'sheet-bg'; bg.dir = 'rtl'; bg.lang = 'he';
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <div class="row"><h2>${esc(title)}</h2><span class="spacer"></span><button type="button" class="btn" data-close>סגירה</button></div>${inner}</div>`;
+  const opener = document.activeElement;
   document.body.append(bg);
-  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.body.style.overflow = 'hidden';
+  // focus moves into the dialog, Tab stays inside it, and goes back to the button that opened it on close
+  const dlg = bg.querySelector('.sheet'); dlg.tabIndex = -1; dlg.focus({ preventScroll: true });
+  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); document.body.style.overflow = ''; if (opener && opener.isConnected && opener.focus) opener.focus({ preventScroll: true }); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+    if (e.key === 'Tab') {
+      const f = [...dlg.querySelectorAll('button, a[href], input, select, textarea, summary')].filter((x) => !x.disabled && x.offsetParent);
+      if (!f.length) return;
+      if (e.shiftKey && (document.activeElement === f[0] || document.activeElement === dlg)) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    }
+  };
   document.addEventListener('keydown', onKey);
   bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('[data-close]')) close(); });
   bg.close = close;
@@ -251,7 +274,7 @@ function authView(mode = 'in', msg = '') {
       ${isUp ? '<label class="field"><span>שם</span><input type="text" name="name" autocomplete="name" required></label>' : ''}
       ${isNew ? '' : '<label class="field"><span>מייל</span><input type="email" name="email" autocomplete="email" dir="ltr" required></label>'}
       ${isReset ? '' : `<label class="field"><span>סיסמה</span><input type="password" name="pw" minlength="6" autocomplete="${isUp || isNew ? 'new-password' : 'current-password'}" dir="ltr" required>${isUp || isNew ? '<small>לפחות 6 תווים</small>' : ''}</label>`}
-      <p class="err" id="err">${esc(msg)}</p>
+      <p class="err" id="err" role="alert">${esc(msg)}</p>
       <button class="btn primary block" type="submit">${isNew ? 'שמירה' : isReset ? 'שליחת קישור לאיפוס' : isUp ? 'יצירת חשבון' : 'כניסה'}</button>
       <div class="row" style="justify-content:space-between">
         ${isUp || isReset ? '<button type="button" class="reset" data-mode="in">כבר יש לי חשבון</button>' : '<button type="button" class="reset" data-mode="up">אין לי חשבון, להרשמה</button>'}
@@ -276,7 +299,7 @@ function authView(mode = 'in', msg = '') {
       const m = String(x && x.message || '');
       err.className = 'err';
       err.textContent = /Invalid login/i.test(m) ? 'המייל או הסיסמה לא נכונים.' : /not confirmed/i.test(m) ? 'צריך קודם לאשר את המייל (חפשו מייל מ־Supabase).' :
-        /already registered/i.test(m) ? 'המייל הזה כבר רשום. אפשר להיכנס.' : /rate limit/i.test(m) ? 'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.' : 'לא הצלחתי: ' + m;
+        /already registered/i.test(m) ? 'המייל הזה כבר רשום. אפשר להיכנס.' : /rate limit/i.test(m) ? 'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.' : /network|fetch/i.test(m) ? 'אין חיבור לאינטרנט כרגע.' : 'לא הצלחתי. נסו שוב.';
     } finally { btn.disabled = false; }
   };
 }
@@ -300,7 +323,36 @@ async function eventButtons() {
   } catch (e) { return ''; }
 }
 
+/* ---------- recently opened recipes (this device only) ---------- */
+const RECENT_KEY = () => 'recent-' + me();
+const recentRecipes = () => LS.get(RECENT_KEY(), []).slice(0, 4);
+function rememberRecipe(r) { LS.set(RECENT_KEY(), [{ id: r.id, title: r.title }, ...LS.get(RECENT_KEY(), []).filter((x) => x.id !== r.id)].slice(0, 8)); }
+function forgetRecipe(id) { LS.set(RECENT_KEY(), LS.get(RECENT_KEY(), []).filter((x) => x.id !== id)); }
+
 /* ---------- home ---------- */
+// home search: results while typing (recipes and guides), Enter or "all results" opens the full list
+function homeSearch(keepQ = '', keepFocus = false) {
+  const box = $('#hs'), res = $('#hs-res');
+  const owner = viewOwner('recipes');
+  let rows = cachedRecipes(owner);
+  const openAll = (q) => { rememberQuery(q); LS.set('recipe-q', q); LS.set('recipe-filter', ''); LS.set('recipe-tag', ''); go('#/recipes'); };
+  const paint = (q) => {
+    q = q.trim();
+    if (!q) { res.innerHTML = ''; return; }
+    if (!rows) { res.innerHTML = '<p class="loading">טוען מתכונים…</p>'; return; }
+    const hits = searchRecipes(rows, q);
+    res.innerHTML = hits.length ? `<nav class="list results" aria-label="תוצאות חיפוש">${hits.slice(0, 6).map((h) => resultLink(h, q)).join('')}</nav>
+      ${hits.length > 6 ? `<button type="button" class="reset" id="hs-all">לכל ${hits.length} התוצאות</button>` : ''}`
+      : `<p class="empty">לא מצאתי "${esc(q)}".</p>`;
+    res.querySelectorAll('[data-hit]').forEach((a) => a.addEventListener('click', () => rememberQuery(q)));
+    const all = res.querySelector('#hs-all'); if (all) all.onclick = () => openAll(q);
+  };
+  const sb = searchBox({ id: 'home-q', label: 'חיפוש מתכון, מצרך או תגית', onInput: paint, onEnter: (q) => { if (q.trim()) openAll(q.trim()); } });
+  box.append(sb);
+  if (keepQ) { sb.input.value = keepQ; sb.querySelector('.sb-clear').hidden = false; paint(keepQ); }
+  if (keepFocus) sb.input.focus({ preventScroll: true });
+  sb.input.addEventListener('focus', async () => { if (!rows) { try { rows = await loadRecipes(owner); paint(sb.input.value); } catch (e) {} } }, { once: true });
+}
 async function home() {
   document.title = 'המטבח';
   const draw = (counts) => {
@@ -314,15 +366,20 @@ async function home() {
       ['#/list/shopping', 'shopping', 'רשימת קניות', n('shopping') != null ? (n('shopping') ? `נשארו ${n('shopping')} לקנות` : 'הכול נקנה') : ''],
       ['#/list/wishlist', 'wishlist', 'דברים שאני רוצה לקנות', n('wishlist') != null ? (n('wishlist') ? `${n('wishlist')} פריטים` : 'ריקה כרגע') : ''],
       ['#/list/restaurants', 'restaurants', 'מסעדות', n('restaurants') != null ? (n('restaurants') ? `${n('restaurants')} מסעדות` : 'עוד אין מסעדות') : ''],
-      ['#/claude', 'claude', 'חיבור ל־Claude', 'לשמור מתכונים ולעדכן רשימות מתוך Claude', 'share'],
-      ['#/share', 'share', 'שיתוף', sharers.length ? `${sharers.map(nameOf).join(', ')} ${sharers.length === 1 ? 'משתף' : 'משתפים'} איתך` : 'לשתף מתכונים ורשימות עם אחרים', 'share'],
+      ['#/share', 'share', 'שיתוף', sharers.length ? `${sharers.map(nameOf).join(', ')} ${sharers.length === 1 ? 'משתף' : 'משתפים'} איתך` : 'עם בני הבית וחברים', 'share half'],
+      ['#/claude', 'claude', 'Claude', 'עדכון מתוך שיחה', 'share half'],
     ];
+    const recent = recentRecipes();
+    const prevQ = document.getElementById('home-q'), keepQ = prevQ ? prevQ.value : '', keepFocus = prevQ && document.activeElement === prevQ;
     app.innerHTML = `<header class="home-head"><div class="home-top"><h1>${ICON_SVG} המטבח${name ? ' של ' + esc(name) : ''}</h1><span class="spacer"></span>
       <a class="icon-btn" href="#/settings" aria-label="הגדרות">${ICONS.gear}</a></div>
       <p>מתכונים, קניות, משאלות ומסעדות. הכול במקום אחד.</p></header>
+      <div class="home-search" id="hs" role="search"></div><div id="hs-res" aria-live="polite"></div>
       <div id="banners"></div>
-      <nav class="tiles">${tiles.map(([h, k, t, sub, cls]) => `<a class="tile ${cls || ''}" href="${h}">${ICONS[k]}<span><b>${t}</b><small>${esc(sub) || '&nbsp;'}</small></span></a>`).join('')}</nav>
+      <nav class="tiles" aria-label="אזורים">${tiles.map(([h, k, t, sub, cls]) => `<a class="tile ${cls || ''}" href="${h}">${ICONS[k]}<span><b>${t}</b><small>${esc(sub) || '&nbsp;'}</small></span></a>`).join('')}</nav>
+      ${recent.length ? `<section class="recent"><h2>נפתחו לאחרונה</h2><nav class="list">${recent.map((r) => `<a href="#/r/${esc(r.id)}"><span>${esc(r.title)}</span><span class="go" aria-hidden="true">‹</span></a>`).join('')}</nav></section>` : ''}
       <div id="events"></div>`;
+    homeSearch(keepQ, keepFocus);
     eventButtons().then((html) => { const box = $('#events'); if (box && html) { box.innerHTML = html; box.className = 'events'; } });
     installBanner($('#banners'));
     if (counts && counts.recipes === 0 && !LS.get('import-dismissed', false)) {
@@ -364,6 +421,184 @@ function installBanner(box) {
   b.querySelector('#inst-x').onclick = () => { LS.set('install-dismissed', true); b.remove(); };
 }
 
+/* ---------- smart search ----------
+   Hebrew-aware: ignores niqqud, geresh/gershayim and final letters; a query word may carry ו/ה/ב/ל/מ/ש/כ in front;
+   full and defective spelling match (ו/י/א inside a word are ignored on a second pass); one typo is forgiven in
+   longer words. Every query word must match somewhere. Title beats tags and category, which beat ingredients,
+   which beat the rest of the text. */
+const FINALS = { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
+const norm = (s) => String(s || '').toLowerCase()
+  .replace(/[\u0591-\u05C7]/g, '')
+  .replace(/[׳'’`״"]/g, '')
+  .replace(/[ךםןףץ]/g, (c) => FINALS[c])
+  .replace(/[^\p{L}\p{N}]+/gu, ' ')
+  .trim();
+const looseText = (s) => s.split(' ').map((w) => (w.length > 2 ? w[0] + w.slice(1).replace(/[ויא]/g, '') : w)).join(' ');
+const PREFIX = 'והבלמשכ';
+// what to look for: the word as typed (anywhere), and, only at the start of a word: without ו/ה/ב/ל/מ/ש/כ in front,
+// and without a plural or feminine ending (ביצה / ביצים, עגבניה / עגבניות)
+function variants(tok) {
+  const out = [{ v: tok, any: true }];
+  const bases = [tok];
+  for (let i = 0; i < 2 && tok.length - i > 3 && PREFIX.includes(tok[i]); i++) bases.push(tok.slice(i + 1));
+  for (const b of bases) {
+    if (b !== tok) out.push({ v: b });
+    const stem = b.length > 4 && /(ימ|ות)$/.test(b) ? b.slice(0, -2) : b.length > 3 && /[הת]$/.test(b) ? b.slice(0, -1) : '';
+    if (stem.length > 2) out.push({ v: stem, stem: true });
+  }
+  return out;
+}
+const reEsc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// a stem must end the word, maybe with a plural or feminine ending (ביצ: ביצה, ביצים; not פסט: פסטרמה). Text is normalized, so ים is ימ
+const atWordStart = (txt, v, stem) => new RegExp('(^| )[' + PREFIX + ']{0,2}' + reEsc(v) + (stem ? '(?:ימ|ות|יות|יה|ייה|ה|ת|י|ית)?(?: |$)' : '')).test(txt);
+function near(a, b) { // edit distance <= 1
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+function ingredientLines(body) {
+  const out = []; let on = false;
+  for (const line of String(body || '').split('\n')) {
+    if (/^#{1,3}\s/.test(line)) { on = /מצרכים|לציפוי/.test(line); continue; }
+    if (/^---/.test(line)) { on = false; continue; }
+    if (on && /^\s*([-*+]|\d+\.)\s+/.test(line)) out.push(line.replace(/^\s*([-*+]|\d+\.)\s+/, '').replace(/\*\*/g, '').trim());
+  }
+  return out;
+}
+const IDX = new WeakMap();
+function indexOf(r) {
+  let x = IDX.get(r);
+  if (x && x.u === r.updated_at && x.t0 === r.title) return x;
+  const ing = ingredientLines(r.body);
+  const f = { title: norm(r.title), meta: norm([r.category, ...(r.tags || [])].join(' ')), ing: norm(ing.join(' \n ')), body: norm(r.body) };
+  x = { u: r.updated_at, t0: r.title, f, l: Object.fromEntries(Object.entries(f).map(([k, v]) => [k, looseText(v)])), ing,
+    words: [...new Set((f.title + ' ' + f.meta + ' ' + f.ing).split(' ').filter((w) => w.length > 2))] };
+  IDX.set(r, x); return x;
+}
+const W = { title: 10, meta: 6, ing: 4, body: 1 };
+// returns rows with .score and .why (the ingredient line that matched, when the match is only there), best first
+const STOP = new Set(['עם', 'של', 'את', 'על', 'או', 'גם', 'רק', 'ו', 'מתכון', 'מתכונים'].map(norm));
+const WITHOUT = new Set(['בלי', 'ללא', 'בלא', 'לא'].map(norm));
+// "בלי ביצים" / "ללא גלוטן": every word after it is left out (it must not be in the title or the ingredients)
+function parseQuery(query) {
+  const want = [], not = [];
+  let neg = false;
+  for (const t of norm(query).split(' ').filter(Boolean)) {
+    if (WITHOUT.has(t)) { neg = true; continue; }
+    if (STOP.has(t)) continue;
+    (neg ? not : want).push(t);
+  }
+  return { want, not };
+}
+const hasWord = (txt, tok) => variants(tok).some(({ v, any, stem }) => (any ? txt.includes(v) : atWordStart(txt, v, stem)));
+function searchRecipes(rows, query) {
+  const { want: toks, not } = parseQuery(query);
+  if (!toks.length && !not.length) return rows.map((r) => ({ r, score: 0 }));
+  const qn = toks.join(' ');
+  const out = [];
+  for (const r of rows) {
+    const x = indexOf(r);
+    let score = 0, whyField = '', ok = true, firstTok = '', fuzzy = false; const ingToks = [], fields = [];
+    for (const tok of toks) {
+      const vs = variants(tok);
+      let best = 0, where = '';
+      for (const [k, w] of Object.entries(W)) {
+        const txt = x.f[k], lt = x.l[k];
+        for (const { v, any, stem } of vs) {
+          let s = 0;
+          const lv = looseText(v);
+          if (atWordStart(txt, v, stem)) s = w * (any ? 1 : 0.9);
+          else if (any && txt.includes(v)) s = w * 0.5; // inside a word (סביצ׳ה for ביצה) counts less
+          else if (any && lv.length > 2 && atWordStart(lt, lv)) s = w * 0.8; // spelled with or without ו/י/א
+          if (s && k === 'title' && atWordStart(txt, v)) s += 4; // the start of a word in the title
+          if (s > best) { best = s; where = k; }
+        }
+      }
+      if (!best && tok.length > 3) { // one typo, in words of 4 letters or more
+        for (const w of x.words) if (w.length > 3 && (near(tok, w) || (looseText(tok).length > 3 && near(looseText(tok), looseText(w))))) { best = 2.5; where = 'fuzzy'; fuzzy = true; firstTok = firstTok || w; break; }
+      }
+      if (!best) { ok = false; break; }
+      // the whole word as typed (שום, not שומן) ranks above a longer word that starts the same
+      if (new RegExp('(^| )[' + PREFIX + ']{0,2}' + tok + '( |$)').test(x.f[where === 'fuzzy' ? 'title' : where] || '')) best += 3;
+      score += best; fields.push(where); if (where === 'ing') ingToks.push(tok); if (!whyField) { whyField = where; firstTok = firstTok || vs[vs.length - 1].v; }
+    }
+    if (!ok) continue;
+    if (not.some((t) => hasWord(x.f.title, t) || hasWord(x.f.ing, t))) continue;
+    if (x.f.title.startsWith(qn)) score += 8; else if (x.f.title.includes(qn)) score += 4;
+    let why = '';
+    // show why it came up when it is not plain from the title: the ingredient line, or "in the text"
+    if (ingToks.length || (whyField === 'fuzzy' && !x.f.title.includes(firstTok))) {
+      const look = ingToks.length ? ingToks : toks;
+      const line = x.ing.find((l) => { const n = norm(l); return look.some((t) => hasWord(n, t)) || (!ingToks.length && n.includes(firstTok)); });
+      if (line) why = line;
+    } else if (fields.includes('body')) why = 'נמצא בטקסט המתכון';
+    out.push({ r, score, why, fuzzy });
+  }
+  // typo matches only when nothing matched as typed (ביצה should not bring פיצה)
+  const exact = out.filter((h) => !h.fuzzy);
+  return (exact.length ? exact : out).sort((a, b) => b.score - a.score || a.r.title.localeCompare(b.r.title, 'he'));
+}
+// highlight the query words inside a title (simple, exact-letters only)
+function markTitle(title, query) {
+  const toks = parseQuery(query).want.filter((t) => t.length > 1).flatMap((t) => variants(t).filter((x) => !x.stem).map((x) => x.v)).sort((a, b) => b.length - a.length);
+  let html = esc(title);
+  if (!toks.length) return html;
+  const map = [...title].map((c) => norm(c) || ' ');
+  const flat = map.join('');
+  const hit = new Array(title.length).fill(false);
+  for (const t of toks) { let i = flat.indexOf(t); while (i >= 0) { for (let k = i; k < i + t.length; k++) hit[k] = true; i = flat.indexOf(t, i + 1); } }
+  if (!hit.some(Boolean)) return html;
+  html = ''; let open = false;
+  [...title].forEach((c, i) => { if (hit[i] && !open) { html += '<mark>'; open = true; } if (!hit[i] && open) { html += '</mark>'; open = false; } html += esc(c); });
+  return html + (open ? '</mark>' : '');
+}
+/* recent searches (this device, per user) */
+const RQ_KEY = () => 'recent-q-' + me();
+const recentQueries = () => LS.get(RQ_KEY(), []);
+function rememberQuery(q) { q = String(q || '').trim(); if (q.length < 2) return; LS.set(RQ_KEY(), [q, ...recentQueries().filter((x) => norm(x) !== norm(q))].slice(0, 8)); }
+/* a search field with a clear button, Esc to clear, and recent searches under it while it is empty */
+function searchBox({ id, label, value = '', onInput, onEnter }) {
+  const wrap = document.createElement('div'); wrap.className = 'searchbox';
+  wrap.innerHTML = `<div class="sb-field"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+    <input type="search" id="${id}" aria-label="${esc(label)}" placeholder="${esc(label)}…" value="${esc(value)}" enterkeyhint="search" autocomplete="off" spellcheck="false">
+    <button type="button" class="sb-clear" aria-label="ניקוי החיפוש" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div class="sb-recent" hidden></div>`;
+  const inp = wrap.querySelector('input'), clr = wrap.querySelector('.sb-clear'), rec = wrap.querySelector('.sb-recent');
+  let t = 0;
+  const paintRecent = () => {
+    const list = recentQueries();
+    rec.hidden = !!inp.value || document.activeElement !== inp && !wrap.contains(document.activeElement);
+    if (rec.hidden) return;
+    const tip = '<span class="muted">אפשר לחפש מצרך, תגית או כמה מילים יחד, וגם "בלי ביצים".</span>';
+    if (!list.length) { rec.innerHTML = tip; return; }
+    rec.innerHTML = `<span class="muted">חיפושים אחרונים</span>${list.map((q) => `<button type="button" class="chip sm" data-q="${esc(q)}">${esc(q)}</button>`).join('')}<button type="button" class="reset" data-clear-recent>ניקוי</button>`;
+  };
+  const changed = (now) => { clr.hidden = !inp.value; paintRecent(); clearTimeout(t); if (now) onInput(inp.value); else t = setTimeout(() => onInput(inp.value), 120); };
+  inp.addEventListener('input', () => changed(false));
+  inp.addEventListener('focus', paintRecent);
+  wrap.addEventListener('focusout', () => setTimeout(paintRecent, 150));
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && inp.value) { e.preventDefault(); e.stopPropagation(); inp.value = ''; changed(true); }
+    if (e.key === 'Enter') { e.preventDefault(); rememberQuery(inp.value); inp.blur(); if (onEnter) onEnter(inp.value); }
+  });
+  clr.onclick = () => { inp.value = ''; changed(true); inp.focus(); };
+  rec.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field
+  rec.onclick = (e) => {
+    const b = e.target.closest('[data-q]');
+    if (b) { inp.value = b.dataset.q; rememberQuery(b.dataset.q); changed(true); return; }
+    if (e.target.closest('[data-clear-recent]')) { LS.set(RQ_KEY(), []); paintRecent(); }
+  };
+  clr.hidden = !inp.value;
+  wrap.input = inp;
+  return wrap;
+}
+const resultLink = (hit, q) => `<a href="#/r/${hit.r.id}" data-hit><span><span class="t">${markTitle(hit.r.title, q)}</span>${isGuide(hit.r) ? ' <span class="badge">מדריך</span>' : ''}${(hit.r.tags || []).map((t) => ` <span class="badge">${esc(tagLabel(t))}</span>`).join('')}${hit.why ? `<small class="why">${esc(hit.why)}</small>` : ''}</span><span class="go" aria-hidden="true">‹</span></a>`;
+
 /* ---------- recipes list ---------- */
 function categoriesOf(rows) {
   const used = [...new Set(rows.map((r) => r.category || 'אחר'))];
@@ -375,13 +610,15 @@ async function recipesView(guides = false) {
   const editable = canEdit(owner, 'recipes');
   const qKey = guides ? 'guide-q' : 'recipe-q';
   app.innerHTML = backBar('#/', 'ראשי', editable ? `<a class="btn primary" href="#/new${guides ? '/guide' : ''}">+ ${guides ? 'מדריך חדש' : 'מתכון חדש'}</a>` : '') +
-    `<h1 class="page-title">${guides ? 'מדריכים וטיפים' : 'מתכונים'}</h1><div id="owners"></div>
-    <input type="search" class="search" id="q" placeholder="${guides ? 'חיפוש מדריך…' : 'חיפוש מתכון או מצרך…'}" value="${esc(LS.get(qKey, ''))}">
-    <div class="chips" role="group" aria-label="סינון לפי קטגוריה"></div><div id="secs"><p class="loading">טוען…</p></div>`;
+    `<h1 class="page-title">${guides ? 'מדריכים וטיפים' : 'מתכונים'}</h1><div id="owners"></div><div id="sb"></div>
+    <div class="chips scroll" role="group" aria-label="סינון לפי קטגוריה ותגית"></div><p class="count" id="count" aria-live="polite"></p><div id="secs"><p class="loading">טוען…</p></div>`;
   const oc = ownerChips('recipes', () => recipesView(guides)); if (oc) $('#owners').append(oc);
   if (owner !== me()) $('#owners').insertAdjacentHTML('beforeend', `<p class="ro-note">המתכונים של ${esc(nameOf(owner))}${editable ? '. יש לך הרשאת עריכה.' : '. אפשר לצפות ולשמור עותק אצלך.'}</p>`);
   let filter = LS.get('recipe-filter', ''), tag = LS.get('recipe-tag', '');
-  const chips = $('.chips'), secs = $('#secs'), qi = $('#q');
+  const chips = $('.chips'), secs = $('#secs');
+  const sb = searchBox({ id: 'q', label: guides ? 'חיפוש מדריך' : 'חיפוש מתכון, מצרך או תגית', value: LS.get(qKey, ''), onInput: (v) => { LS.set(qKey, v); draw(); } });
+  $('#sb').append(sb);
+  const qi = sb.input;
   let allRows = cachedRecipes(owner);
   const draw = () => {
     if (!allRows) return;
@@ -390,10 +627,12 @@ async function recipesView(guides = false) {
     if (guides || !cats.includes(filter)) filter = '';
     const allTags = [...new Set(rows.flatMap((r) => r.tags || []))];
     if (!allTags.includes(tag)) tag = '';
+    const keepX = chips.scrollLeft;
     chips.innerHTML = '';
+    const nIn = (name) => name ? rows.filter((r) => (r.category || 'אחר') === name).length : rows.length;
     for (const name of guides ? [] : ['', ...cats]) {
       const c = document.createElement('button'); c.type = 'button'; c.className = 'chip';
-      c.textContent = name ? secLabel(name) : '📖 הכול'; c.setAttribute('aria-pressed', String(name === filter));
+      c.innerHTML = `${esc(name ? secLabel(name) : '📖 הכול')}<span class="n">${nIn(name)}</span>`; c.setAttribute('aria-pressed', String(name === filter));
       c.onclick = () => { filter = name; LS.set('recipe-filter', filter); draw(); };
       chips.append(c);
     }
@@ -403,22 +642,35 @@ async function recipesView(guides = false) {
       c.onclick = () => { tag = tag === t ? '' : t; LS.set('recipe-tag', tag); draw(); };
       chips.append(c);
     }
-    const q = qi.value.trim().toLowerCase();
+    chips.hidden = !chips.children.length || !!qi.value.trim();
+    chips.scrollLeft = keepX;
+    // first paint: bring the chosen filter into view without moving the page
+    if (!draw.done) { draw.done = true; const on = chips.querySelector('[aria-pressed="true"]:not(:first-child)'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' }); }
+    const q = qi.value.trim();
+    const inScope = (r) => (!filter || (r.category || 'אחר') === filter) && (!tag || (r.tags || []).includes(tag));
     secs.innerHTML = '';
     let shown = 0;
-    for (const cat of cats) {
-      if (filter && cat !== filter) continue;
-      const list = rows.filter((r) => (r.category || 'אחר') === cat && (!tag || (r.tags || []).includes(tag)) &&
-        (!q || r.title.toLowerCase().includes(q) || (r.body || '').toLowerCase().includes(q)));
-      if (!list.length) continue;
-      shown += list.length;
-      const sec = document.createElement('section'); sec.className = 'sec';
-      sec.innerHTML = `<h2>${esc(secLabel(cat))}</h2><nav class="list">${list.map((r) => `<a href="#/r/${r.id}"><span>${esc(r.title)}${(r.tags || []).map((t) => ` <span class="badge">${esc(tagLabel(t))}</span>`).join('')}</span><span class="go" aria-hidden="true">‹</span></a>`).join('')}</nav>`;
-      secs.append(sec);
+    if (q) {
+      // searching: one list, best match first; guides show up too when searching recipes
+      // a search looks everywhere: the category and tag filters step aside while there is a query (tags can be typed)
+      const hits = searchRecipes(guides ? rows : allRows, q);
+      shown = hits.length;
+      if (hits.length) secs.innerHTML = `<nav class="list results" aria-label="תוצאות חיפוש">${hits.slice(0, 80).map((h) => resultLink(h, q)).join('')}</nav>`;
+      secs.querySelectorAll('[data-hit]').forEach((a) => a.addEventListener('click', () => rememberQuery(q)));
+    } else {
+      for (const cat of cats) {
+        if (filter && cat !== filter) continue;
+        const list = rows.filter((r) => (r.category || 'אחר') === cat && inScope(r));
+        if (!list.length) continue;
+        shown += list.length;
+        const sec = document.createElement('section'); sec.className = 'sec';
+        sec.innerHTML = `${guides ? '' : `<h2>${esc(secLabel(cat))}</h2>`}<nav class="list" aria-label="${esc(cat)}">${list.map((r) => `<a href="#/r/${r.id}"><span>${esc(r.title)}${(r.tags || []).map((t) => ` <span class="badge">${esc(tagLabel(t))}</span>`).join('')}</span><span class="go" aria-hidden="true">‹</span></a>`).join('')}</nav>`;
+        secs.append(sec);
+      }
     }
-    if (!shown) secs.innerHTML = `<p class="empty">${rows.length ? (guides ? 'לא מצאתי מדריך מתאים.' : 'לא מצאתי מתכון מתאים.') : guides ? 'עוד אין כאן מדריכים.' : editable ? 'עוד אין כאן מתכונים. אפשר להוסיף מתכון חדש, או לייבא קובץ מההגדרות.' : 'עוד אין כאן מתכונים.'}</p>`;
+    $('#count').textContent = shown && (q || filter || tag) ? (q ? (shown === 1 ? 'תוצאה אחת' : `${shown} תוצאות, הכי מתאימות קודם`) : `${shown} ${guides ? 'מדריכים' : 'מתכונים'}`) : '';
+    if (!shown && !secs.innerHTML) secs.innerHTML = `<p class="empty">${rows.length ? (q ? `לא מצאתי "${esc(q)}". אפשר לנסות מילה אחרת, או מצרך אחד בלבד.` : guides ? 'לא מצאתי מדריך מתאים.' : 'לא מצאתי מתכון מתאים.') : guides ? 'עוד אין כאן מדריכים.' : editable ? 'עוד אין כאן מתכונים. אפשר להוסיף מתכון חדש, או לייבא קובץ מההגדרות.' : 'עוד אין כאן מתכונים.'}</p>`;
   };
-  qi.oninput = () => { LS.set(qKey, qi.value); draw(); };
   draw();
   current.refresh = async (what) => { if (what && what !== 'recipes' && what !== 'shares') return; try { allRows = await loadRecipes(owner); draw(); } catch (e) { if (!allRows) fail(e); } };
   await current.refresh();
@@ -427,6 +679,7 @@ async function recipesView(guides = false) {
 /* ---------- one recipe ---------- */
 async function findRecipe(id) {
   for (const rows of Object.values(S.recipes)) { const r = rows.find((x) => x.id === id); if (r) return r; }
+  if (!navigator.onLine) for (const k of Object.keys(localStorage)) if (k.startsWith('cache-r-')) { const r = (LS.get(k, []) || []).find((x) => x.id === id); if (r) return r; }
   const data = must(await sb.from('recipes').select('id,owner_id,title,category,tags,body,public_token,updated_at').eq('id', id).maybeSingle());
   return data;
 }
@@ -437,13 +690,14 @@ function renderRecipeBody(r, opts) {
     <div class="bar">
       ${opts.back || ''}
       <span class="spacer"></span>
-      <span class="scale" id="scale-box"><button type="button" id="minus" aria-label="פחות">−</button><output id="factor" dir="ltr" aria-live="polite">×1</output><button type="button" id="plus" aria-label="יותר">+</button></span>
-      ${opts.actions || ''}
+      <span class="scale" id="scale-box" role="group" aria-label="הגדלה והקטנה של המתכון"><button type="button" id="minus" aria-label="פחות">−</button><output id="factor" dir="ltr" aria-live="polite">×1</output><button type="button" id="plus" aria-label="יותר">+</button></span>
+      ${opts.barEnd || ''}
     </div>
     ${opts.note || ''}
     <h1 class="r-title">${esc(r.title)}</h1>
     ${(r.tags || []).length ? `<p style="margin:0 0 6px">${r.tags.map((t) => `<span class="badge">${esc(tagLabel(t))}</span>`).join(' ')}</p>` : ''}
-    <p class="hint" id="hint">לחצו על כמות כדי לשנות אותה, וכל שאר הכמויות יתעדכנו בהתאם. <button type="button" class="reset" id="reset" hidden>חזרה לכמות המקורית</button></p>
+    <div class="row r-actions">${opts.actions || ''}<button type="button" class="btn" id="awake" aria-pressed="false" hidden>מסך דולק</button></div>
+    <p class="hint" id="hint">לחצו על כמות כדי לשנות אותה, וכל שאר הכמויות יתעדכנו. לחיצה על מצרך או שלב מסמנת אותו. <button type="button" class="reset" id="reset" hidden>חזרה לכמות המקורית</button><button type="button" class="reset" id="unticks" hidden>ניקוי הסימונים</button></p>
     <article class="content">${mdBlock(stripTagLines(r.body, r.tags))}</article>
     ${opts.foot || ''}`;
   const content = $('.content');
@@ -452,7 +706,35 @@ function renderRecipeBody(r, opts) {
   // links to other recipe files that were not resolved on import
   content.querySelectorAll('a[href$=".md"]').forEach((a) => a.removeAttribute('href'));
   const qs = [...content.querySelectorAll('.q')];
-  if (!qs.length) { $('#scale-box').hidden = true; $('#hint').hidden = true; }
+  if (!qs.length) { $('#scale-box').hidden = true; }
+  // cooking: tick off ingredients and steps (kept on this device for 12 hours)
+  const lis = [...content.querySelectorAll('.ingr li, .content > ol > li')].filter((li) => !li.querySelector('ul, ol'));
+  lis.forEach((li) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'tick'; b.textContent = 'סימון'; b.setAttribute('aria-pressed', 'false'); li.prepend(b); });
+  const allTicks = LS.get('recipe-ticks', {});
+  const saved = allTicks[key] && Date.now() - allTicks[key].t < 12 * 3600e3 ? allTicks[key].i : [];
+  const paintTicks = () => {
+    lis.forEach((li, i) => { const on = saved.includes(i); li.classList.toggle('ticked', on); li.querySelector('.tick').setAttribute('aria-pressed', String(on)); });
+    $('#unticks').hidden = !saved.length;
+    const all = LS.get('recipe-ticks', {}); if (saved.length) all[key] = { t: Date.now(), i: saved }; else delete all[key]; LS.set('recipe-ticks', all);
+  };
+  const toggleTick = (li) => { const i = lis.indexOf(li); if (i < 0) return; const at = saved.indexOf(i); if (at >= 0) saved.splice(at, 1); else saved.push(i); paintTicks(); };
+  content.addEventListener('click', (e) => { if (e.target.closest('.q, .q-edit, a')) return; const li = e.target.closest('li'); if (li && lis.includes(li)) toggleTick(li); });
+  $('#unticks').onclick = () => { saved.length = 0; paintTicks(); };
+  paintTicks();
+  // keep the screen on while cooking
+  const aw = $('#awake');
+  if ('wakeLock' in navigator) {
+    aw.hidden = false;
+    let lock = null, want = false;
+    const grab = async () => { try { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } catch (e) { want = false; aw.setAttribute('aria-pressed', 'false'); } };
+    const onVis = () => { if (want && document.visibilityState === 'visible' && !lock && aw.isConnected) grab(); };
+    aw.onclick = async () => {
+      want = !want; aw.setAttribute('aria-pressed', String(want));
+      if (want) { await grab(); if (lock) toast('המסך יישאר דולק בזמן המתכון'); } else if (lock) lock.release();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('hashchange', () => { want = false; if (lock) lock.release(); document.removeEventListener('visibilitychange', onVis); }, { once: true });
+  }
   const apply = () => {
     const f = factors[key] || 1;
     for (const q of qs) q.textContent = f === 1 ? q.dataset.raw : fmt(q.dataset.base * f, !!q.dataset.metric);
@@ -479,21 +761,57 @@ function renderRecipeBody(r, opts) {
 }
 async function recipeView(id) {
   app.innerHTML = '<p class="loading">טוען…</p>';
-  let r;
-  try { r = await findRecipe(id); } catch (e) { fail(e); }
-  if (!r) { app.innerHTML = backBar('#/recipes', 'מתכונים') + '<p class="empty">המתכון לא נמצא, או שכבר אין לך גישה אליו.</p>'; return; }
+  let r, err = null;
+  try { r = await findRecipe(id); } catch (e) { err = e; fail(e); }
+  if (!r) { if (!err) forgetRecipe(id); app.innerHTML = backBar('#/recipes', 'מתכונים') + (err ? '<p class="empty">אין חיבור כרגע, והמתכון הזה לא שמור במכשיר. נסו שוב כשיש אינטרנט.</p>' : '<p class="empty">המתכון לא נמצא, או שכבר אין לך גישה אליו.</p>'); return; }
   document.title = r.title;
   const mine = r.owner_id === me(), editable = canEdit(r.owner_id, 'recipes');
   const view = renderRecipeBody(r, {
     key: r.id,
     back: isGuide(r) ? '<a class="btn" href="#/guides">→ מדריכים</a>' : '<a class="btn" href="#/recipes">→ מתכונים</a>',
-    actions: `${editable ? `<a class="btn" href="#/r/${r.id}/edit">עריכה</a>` : ''}<button type="button" class="btn" id="pdf">PDF</button><button type="button" class="btn primary" id="share">שיתוף</button>`,
+    barEnd: '<button type="button" class="btn primary" id="share">שיתוף</button>',
+    actions: `<button type="button" class="btn" id="to-shop">לרשימת הקניות</button><button type="button" class="btn" id="pdf">PDF</button>${editable ? `<a class="btn" href="#/r/${r.id}/edit">עריכה</a>` : ''}`,
     note: mine ? '' : `<p class="ro-note" style="margin-top:10px">מתכון של ${esc(nameOf(r.owner_id))}. <button type="button" class="reset" id="copy-mine">שמירת עותק במתכונים שלי</button></p>`,
   });
   const cm = $('#copy-mine'); if (cm) cm.onclick = () => saveCopy(r);
   $('#share').onclick = () => shareRecipe(r, view);
   $('#pdf').onclick = () => pdfRecipe(r, view);
+  $('#to-shop').onclick = () => ingredientsToShopping(r, view);
+  if (!$('.ingr')) $('#to-shop').hidden = true;
+  rememberRecipe(r);
   current.refresh = null;
+}
+/* ingredients -> my shopping list: pick the lines (with the quantities shown now); lines already on the list start unticked */
+async function ingredientsToShopping(r, view) {
+  const lines = [...view.content.querySelectorAll('.ingr li')].filter((li) => !li.querySelector('ul, ol'))
+    .map((li) => { const c = li.cloneNode(true); c.querySelectorAll('.tick').forEach((x) => x.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+  if (!lines.length) return toast('לא מצאתי רשימת מצרכים במתכון הזה');
+  const bg = sheet('מצרכים לרשימת הקניות', `<p>בחרו מה צריך לקנות. הכמויות הן כפי שמוצגות עכשיו${view.factor() !== 1 ? ` (${fmtFactor(view.factor())})` : ''}.</p>
+    <div class="row"><button type="button" class="reset" id="ip-all">סימון הכול</button><button type="button" class="reset" id="ip-none">ניקוי</button></div>
+    <ul class="ing-pick" id="ip"></ul>
+    <div class="row"><button type="button" class="btn primary" id="ip-add" disabled>הוספה לרשימה</button><span class="spacer"></span><a class="btn" href="#/list/shopping" data-close>לרשימת הקניות</a></div>`);
+  const ul = bg.querySelector('#ip'), add = bg.querySelector('#ip-add');
+  const ingKey = (t) => nameKey(t.replace(/^[\d½¼¾⅓⅔⅛.,\/\s–-]+(?:גרם|ג׳|קילו|ק״ג|מ״ל|ml|כוסות|כוס|כפות|כפיות|כפית|כף|יחידות|יחידה)?\s*/, ''));
+  ul.innerHTML = '<li class="muted">טוען…</li>';
+  let have = new Set();
+  try { have = new Set((await loadItems(me(), 'shopping')).filter((x) => !x.done && !isNote(x)).map((x) => ingKey(x.title))); } catch (e) {}
+  if (!bg.isConnected) return;
+  ul.innerHTML = lines.map((t, i) => { const on = have.has(ingKey(t)); return `<li><label><input type="checkbox" value="${i}" ${on ? '' : 'checked'}><span>${esc(t)}</span>${on ? '<span class="pill">כבר ברשימה</span>' : ''}</label></li>`; }).join('');
+  const boxes = () => [...ul.querySelectorAll('input')];
+  const sync = () => { const n = boxes().filter((c) => c.checked).length; add.disabled = !n; add.textContent = n ? `הוספת ${n} לרשימה` : 'הוספה לרשימה'; };
+  ul.onchange = sync; sync();
+  bg.querySelector('#ip-all').onclick = () => { boxes().forEach((c) => { c.checked = true; }); sync(); };
+  bg.querySelector('#ip-none').onclick = () => { boxes().forEach((c) => { c.checked = false; }); sync(); };
+  add.onclick = async () => {
+    const pick = boxes().filter((c) => c.checked).map((c) => lines[+c.value]);
+    add.disabled = true;
+    const now = Date.now() / 1000;
+    try {
+      must(await sb.from('items').insert(pick.map((t, j) => ({ owner_id: me(), list: 'shopping', title: t, note: 'ל' + r.title, section: '', position: now + j }))));
+      delete S.items[me() + '|shopping'];
+      bg.close(); toast(`נוספו ${pick.length} לרשימת הקניות`, { label: 'לרשימה', run: () => go('#/list/shopping') });
+    } catch (e) { add.disabled = false; fail(e); }
+  };
 }
 async function saveCopy(r) {
   try {
@@ -556,6 +874,8 @@ function buildPdfPage(r, content, f) {
   page.innerHTML = `<header class="pdf-head"><h1>${esc(r.title)}</h1>${tags || f !== 1 ? `<p class="pdf-meta">${tags}${f !== 1 ? `<span class="pdf-scaled">כמויות ${fmtFactor(f)} מהמתכון המקורי</span>` : ''}</p>` : ''}</header>`;
   const body = content.cloneNode(true);
   body.querySelectorAll('.q-edit').forEach((x) => x.remove());
+  body.querySelectorAll('.ticked').forEach((x) => x.classList.remove('ticked'));
+  body.querySelectorAll('.tick').forEach((x) => x.remove());
   body.querySelectorAll('a').forEach((a) => a.removeAttribute('target'));
   body.querySelectorAll('ol[start]').forEach((ol) => { ol.style.counterReset = 'n ' + ((+ol.getAttribute('start') || 1) - 1); });
   page.append(body);
@@ -634,7 +954,8 @@ async function publicView(token) {
   const view = renderRecipeBody(r, {
     key: 'p-' + token,
     back: `<a class="btn" href="#/">${S.user ? '→ המטבח שלי' : 'המטבח'}</a>`,
-    actions: '<button type="button" class="btn" id="pdf">PDF</button>' + (S.user ? '<button type="button" class="btn primary" id="save">שמירה אצלי</button>' : ''),
+    barEnd: S.user ? '<button type="button" class="btn primary" id="save">שמירה אצלי</button>' : '',
+    actions: '<button type="button" class="btn" id="pdf">PDF</button>',
     note: r.owner_name ? `<p class="muted" style="margin:10px 0 0">מתכון ש${esc(r.owner_name)} שיתף/ה איתך</p>` : '',
     foot: S.user ? '' : '<div class="banner" style="margin-top:28px"><span>רוצים מקום אחד משלכם למתכונים, רשימת קניות ומסעדות?</span><span class="spacer"></span><a class="btn primary" href="#/">הרשמה בחינם</a></div>',
   });
@@ -663,23 +984,47 @@ async function editView(id, guide = false) {
     </form>`;
   const f = $('#f');
   f.category.onchange = () => { $('#newcat').hidden = f.category.value !== '__new'; };
+  // unsaved work: kept as a draft on this device, restored next time, and a warning before leaving
+  const draftKey = 'draft-' + (id || (guide ? 'new-guide' : 'new'));
+  let dirty = false;
+  const draft = LS.get(draftKey, null);
+  if (draft && (draft.title !== f.title.value || draft.body !== f.body.value)) {
+    f.title.value = draft.title; f.body.value = draft.body; dirty = true;
+    const b = document.createElement('div'); b.className = 'banner';
+    b.innerHTML = '<span>שחזרתי טיוטה שלא נשמרה.</span><span class="spacer"></span><button class="reset" type="button">לבטל את הטיוטה</button>';
+    b.querySelector('button').onclick = () => { localStorage.removeItem(draftKey); editView(id, guide); };
+    f.before(b);
+  }
+  f.oninput = () => { dirty = true; LS.set(draftKey, { title: f.title.value, body: f.body.value }); };
+  const onUnload = (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', onUnload);
+  window.addEventListener('hashchange', () => window.removeEventListener('beforeunload', onUnload), { once: true });
+  const backLink = app.querySelector('.bar a.btn');
+  backLink.onclick = (e) => { if (dirty && !confirm('לצאת בלי לשמור? הטיוטה תישאר במכשיר.')) e.preventDefault(); };
   f.onsubmit = async (e) => {
     e.preventDefault();
     const category = f.category.value === '__new' ? (f.newcat.value.trim() || 'אחר') : f.category.value;
     const tags = (r.tags || []).filter((t) => !TAGS[t]).concat([...f.querySelectorAll('[name=tag]:checked')].map((c) => c.value));
     const row = { title: f.title.value.trim(), category, tags, body: f.body.value };
+    const sbtn = f.querySelector('[type=submit]'); if (sbtn.disabled) return; sbtn.disabled = true;
     try {
       let saved;
       if (id) saved = must(await sb.from('recipes').update(row).eq('id', id).select('id').single());
       else saved = must(await sb.from('recipes').insert({ ...row, owner_id: r.owner_id }).select('id').single());
       delete S.recipes[r.owner_id];
+      dirty = false; localStorage.removeItem(draftKey);
       toast('נשמר'); go('#/r/' + saved.id);
-    } catch (x) { fail(x); }
+    } catch (x) { fail(x); } finally { sbtn.disabled = false; }
   };
   const del = $('#del');
   if (del) { let armed = false; del.onclick = async () => {
-    if (!armed) { armed = true; del.textContent = 'ללחוץ שוב כדי למחוק'; setTimeout(() => { armed = false; del.textContent = 'מחיקת המתכון'; }, 3000); return; }
-    try { must(await sb.from('recipes').delete().eq('id', id)); delete S.recipes[r.owner_id]; toast('נמחק'); go(isGuide(r) ? '#/guides' : '#/recipes'); } catch (x) { fail(x); }
+    if (!armed) { armed = true; del.textContent = 'ללחוץ שוב כדי למחוק'; toast('לחיצה נוספת תמחק את המתכון'); setTimeout(() => { armed = false; del.textContent = 'מחיקת המתכון'; }, 3000); return; }
+    try {
+      must(await sb.from('recipes').delete().eq('id', id)); delete S.recipes[r.owner_id]; forgetRecipe(id); localStorage.removeItem(draftKey); dirty = false;
+      const back = { id, owner_id: r.owner_id, title: r.title, category: r.category, tags: r.tags || [], body: r.body || '', public_token: r.public_token || null };
+      go(isGuide(r) ? '#/guides' : '#/recipes');
+      toast('המתכון נמחק', { label: 'ביטול', run: async () => { try { must(await sb.from('recipes').insert(back)); delete S.recipes[r.owner_id]; go('#/r/' + id); } catch (e) { fail(e); } } });
+    } catch (x) { fail(x); }
   }; }
   current.refresh = null;
 }
@@ -770,7 +1115,7 @@ function drawShopping(body, rows, ctx) {
 
 function shopLi(ctx, it) {
   const el = document.createElement('li'); el.classList.toggle('done', it.done);
-  el.innerHTML = `<label><input type="checkbox" ${it.done ? 'checked' : ''} ${ctx.editable ? '' : 'disabled'}><span>${mdInline(it.title)}${it.note ? ` <small class="muted">${esc(it.note)}</small>` : ''}</span></label>${ctx.editable ? '<button type="button" class="more" aria-label="עריכה">⋯</button>' : ''}`;
+  el.innerHTML = `<label><input type="checkbox" ${it.done ? 'checked' : ''} ${ctx.editable ? '' : 'disabled'}><span>${mdInline(it.title)}${it.note ? ` <small class="muted">${esc(it.note)}</small>` : ''}</span></label>${ctx.editable ? `<button type="button" class="more" aria-label="עריכה: ${esc(baseName(it.title))}">⋯</button>` : ''}`;
   el.querySelector('input').onchange = (e) => toggleDone(ctx, it, e.target.checked);
   const m = el.querySelector('.more'); if (m) m.onclick = () => itemSheet(ctx, it);
   externalLinks(el);
@@ -783,7 +1128,7 @@ function drawShopNow(box, rows, past, ctx) {
   const left = rows.filter((r) => !r.done && !isNote(r)).length;
   const ticked = rows.filter((r) => r.done && !isNote(r));
   const lastS = LS.get('shop-sec', '');
-  box.innerHTML = `${ctx.editable ? `<form class="addrow" id="addf"><input type="text" id="new-item" placeholder="מה צריך לקנות?" autocomplete="off" enterkeyhint="done" list="shop-names">
+  box.innerHTML = `${ctx.editable ? `<form class="addrow" id="addf"><input type="text" id="new-item" aria-label="מה צריך לקנות?" placeholder="מה צריך לקנות?" autocomplete="off" enterkeyhint="done" list="shop-names">
       <datalist id="shop-names">${[...new Set(past.filter((r) => !isNote(r)).map((r) => baseName(r.title)))].map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       <select id="new-sec" aria-label="קטגוריה">${['', ...known].map((s) => `<option value="${esc(s)}" ${s === lastS ? 'selected' : ''}>${s ? esc(s) : 'בלי קטגוריה'}</option>`).join('')}<option value="__new">+ חדשה…</option></select>
       <button class="btn primary" type="submit">הוספה</button></form>` : ''}
@@ -817,7 +1162,8 @@ function drawShopNow(box, rows, past, ctx) {
       e.preventDefault();
       const t = inp.value.trim(); if (!t) return;
       inp.value = '';
-      try { await saveItem(ctx, null, { title: t, section: sel.value === '__new' ? '' : sel.value, position: Date.now() / 1000 }); const i2 = document.querySelector('#new-item'); if (i2) i2.focus(); } catch (x) { fail(x); }
+      try { await saveItem(ctx, null, { title: t, section: sel.value === '__new' ? '' : sel.value, position: Date.now() / 1000 }); const i2 = document.querySelector('#new-item'); if (i2) i2.focus(); }
+      catch (x) { fail(x); const i2 = document.querySelector('#new-item'); if (i2 && !i2.value) i2.value = t; }
     };
   }
   const un = box.querySelector('#uncheck');
@@ -885,7 +1231,7 @@ function drawShopAll(box, open, past, ctx) {
   const onList = new Set(open.filter((r) => !r.done).map((r) => nameKey(r.title)));
   const all = [...map.entries()].sort((a, b) => b[1].n - a[1].n || a[1].name.localeCompare(b[1].name, 'he'));
   const q = LS.get('shop-all-q', '');
-  box.innerHTML = all.length ? `<input type="search" id="all-q" class="search" placeholder="חיפוש במצרכים שקניתם (${all.length})" value="${esc(q)}" autocomplete="off"><ul class="tasks plain" id="all-list"></ul>`
+  box.innerHTML = all.length ? `<input type="search" id="all-q" class="search" aria-label="חיפוש במצרכים שקניתם" placeholder="חיפוש במצרכים שקניתם (${all.length})" value="${esc(q)}" autocomplete="off"><ul class="tasks plain" id="all-list"></ul>`
     : '<p class="empty">כאן יופיעו כל המצרכים שאי פעם קניתם, כדי להחזיר אותם לרשימה בלחיצה.</p>';
   const ul = box.querySelector('#all-list'); if (!ul) return;
   const paint = () => {
@@ -968,10 +1314,17 @@ function itemSheet(ctx, it, preset = {}) {
     if (f.link) row.link = v('link');
     if (ctx.list === 'shopping') row.section = v('section') || '';
     if (ctx.list === 'restaurants') row.section = sec;
-    try { await saveItem(ctx, it && it.id, row); bg.close(); } catch (x2) { fail(x2); }
+    const sbtn = f.querySelector('[type=submit]'); if (sbtn.disabled) return; sbtn.disabled = true;
+    try { await saveItem(ctx, it && it.id, row); bg.close(); } catch (x2) { fail(x2); } finally { sbtn.disabled = false; }
   };
   const del = bg.querySelector('#del');
-  if (del) del.onclick = async () => { try { must(await sb.from('items').delete().eq('id', it.id)); bg.close(); await ctx.reload(); } catch (e) { fail(e); } };
+  if (del) del.onclick = async () => {
+    try {
+      must(await sb.from('items').delete().eq('id', it.id)); bg.close(); await ctx.reload();
+      const back = { id: it.id, owner_id: it.owner_id, list: it.list, section: it.section || '', title: it.title, note: it.note || '', link: it.link || '', extra: it.extra || {}, done: !!it.done, position: it.position };
+      toast('נמחק', { label: 'ביטול', run: async () => { try { must(await sb.from('items').insert(back)); await ctx.reload(); toast('הוחזר'); } catch (e) { fail(e); } } });
+    } catch (e) { fail(e); }
+  };
 }
 
 /* ---------- sharing ---------- */
@@ -985,7 +1338,7 @@ async function shareView() {
       <div class="field"><span>הרשאה</span><div class="checks">
         <label><input type="radio" name="perm" value="view" checked> צפייה בלבד</label>
         <label><input type="radio" name="perm" value="edit"> צפייה ועריכה (למשל רשימת קניות משותפת)</label></div></div>
-      <p class="err" id="err"></p>
+      <p class="err" id="err" role="alert"></p>
       <button class="btn primary" type="submit">שיתוף</button>
     </form>
     <section class="sec"><h2>אני משתף/ת עם</h2><div id="out" class="cards"></div></section>
@@ -1092,7 +1445,7 @@ function settingsView() {
       <section class="card stack"><h2 style="margin:0;font-size:1.2rem">ייבוא</h2>
         <p class="muted" style="margin:0">קובץ ייבוא של המטבח (.json) מוסיף לחשבון שלך מתכונים ורשימות. מתכונים שכבר יובאו לא ייכפלו.</p>
         <label class="btn" style="justify-self:start">בחירת קובץ<input type="file" id="imp" accept=".json,application/json" hidden></label>
-        <p id="imp-status" class="ok"></p></section>
+        <p id="imp-status" class="ok" aria-live="polite"></p></section>
       <section class="card stack"><h2 style="margin:0;font-size:1.2rem">גיבוי</h2>
         <p class="muted" style="margin:0">הורדה של כל המתכונים והרשימות שלך לקובץ אחד.</p>
         <div class="row"><button class="btn" type="button" id="exp">הורדת גיבוי</button></div></section>
@@ -1119,7 +1472,7 @@ function settingsView() {
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch (x) { fail(x); }
   };
-  $('#out').onclick = async () => { await sb.auth.signOut(); localStorage.clear(); location.hash = ''; location.reload(); };
+  $('#out').onclick = async () => { if (!confirm('לצאת מהחשבון? במכשיר הזה יימחקו גם ההעדפות והנתונים השמורים.')) return; await sb.auth.signOut(); localStorage.clear(); location.hash = ''; location.reload(); };
 }
 async function importData(data, status) {
   if (!data || data.app !== 'hamitbach' || !Array.isArray(data.recipes)) throw new Error('זה לא קובץ של המטבח');
@@ -1168,7 +1521,7 @@ async function checkVersion() {
     const v = (await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json()).version;
     if (!v || v === APP_VERSION) return;
     updateShown = true;
-    const b = document.createElement('div'); b.className = 'offline'; b.style.background = 'var(--basil)'; b.style.cursor = 'pointer';
+    const b = document.createElement('div'); b.className = 'offline'; b.style.background = 'var(--basil)'; b.style.color = 'var(--bg)'; b.style.cursor = 'pointer'; b.setAttribute('role', 'button'); b.tabIndex = 0; b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') b.click(); };
     b.textContent = 'יש גרסה חדשה. לחצו לעדכון';
     b.onclick = async () => { try { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); } catch (e) {} location.reload(); };
     document.body.append(b);
@@ -1197,7 +1550,12 @@ function route() {
   if (parts[0] === 'claude') return claudeView();
   return home();
 }
-window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); });
+window.addEventListener('hashchange', async () => {
+  document.querySelectorAll('.sheet-bg').forEach((b) => b.close && b.close());
+  window.scrollTo(0, 0);
+  await route();
+  const h = app.querySelector('h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+});
 
 const offline = document.createElement('div'); offline.className = 'offline'; offline.textContent = 'אין חיבור. מוצג מה שנשמר במכשיר'; offline.hidden = navigator.onLine; document.body.append(offline);
 addEventListener('online', () => { offline.hidden = true; if (current.refresh) current.refresh(); });
